@@ -2,7 +2,7 @@ name: lucy-teamcloud-dmz
 
 services:
   dmz-mqtt-proxy:
-    image: docker.io/library/nginx:1.26-alpine
+    image: localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     ports:

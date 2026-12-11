@@ -118,6 +118,9 @@ TUI는 신규 설치만 지원하며 기존 설치의 업데이트·이관과 �
 - Docker: [README.docker.md — 6. 이미지 버전 업데이트](README.docker.md#6-이미지-버전-업데이트)
 - Podman: [README.podman.md — 6. 이미지 버전 업데이트](README.podman.md#6-이미지-버전-업데이트)
 
+v0.0.30 이하에서 v0.0.31 이상으로 올릴 때는 nginx·Mosquitto 이미지 경로가 바뀌므로 이 빠른 절차 대신
+각 안내서의 6.5를 따릅니다.
+
 공통 원칙:
 
 - 이 빠른 절차는 서비스 목록과 이미지 경로가 그대로이고 `image:` 태그만 바뀐 경우에만
@@ -170,8 +173,11 @@ Podman 서버용:
 ./scripts/export-compose-images-podman.sh
 ```
 
-스크립트는 Compose의 이미지를 `linux/amd64`로 내려받고 `init-secrets` 이미지를 빌드한 뒤
-하나의 gzip 압축 파일로 저장합니다. 결과는 `<소스 루트>/images/`에 생깁니다.
+스크립트는 레지스트리 이미지를 `linux/amd64`로 내려받고 이 패키지가 빌드하는 이미지(`init-secrets`,
+nginx, Mosquitto)를 빌드한 뒤 하나의 gzip 압축 파일로 저장합니다. 결과는 `<소스 루트>/images/`에 생깁니다.
+nginx(`gw`·`studio-dl`)와 Mosquitto(`broker`)는 공식 이미지에 번들을 만드는 시점의 Alpine 보안 패치(OpenSSL 등)를
+반영해 빌드합니다. 같은 릴리스라도 번들을 만든 날짜에 따라 패키지 버전이 다를 수 있으며, 새 보안 패치를
+반영하려면 번들을 다시 만듭니다.
 
 | 파일 | 서버로 옮길지 |
 |------|---------------|
@@ -182,8 +188,8 @@ Podman 서버용:
 
 `X`는 Docker용 `lucy-teamcloud-onprem-docker-images-linux-amd64`, Podman용
 `lucy-teamcloud-onprem-podman-images-linux-amd64`입니다. 같은 내보내기 작업에서 나온 파일을 이름을
-바꾸지 말고 함께 옮깁니다. 두 번들은 `init-secrets` 이미지 이름이 달라
-(`lucy-teamcloud-onprem-init-secrets:offline` / `localhost/lucy-teamcloud-onprem-init-secrets:offline`)
+바꾸지 말고 함께 옮깁니다. 두 번들은 이 패키지가 빌드하는 이미지 이름이 달라(Podman용은 `localhost/` 접두어,
+예: `lucy-teamcloud-onprem-init-secrets:offline` / `localhost/lucy-teamcloud-onprem-init-secrets:offline`)
 서로 바꿔 쓸 수 없고, 로더가 다른 런타임의 번들을 거부합니다.
 
 서버에서는 세 파일을 같은 디렉터리(`<INSTALL_ROOT>/images/`)에 두고 런타임 안내서의 로더로 engine

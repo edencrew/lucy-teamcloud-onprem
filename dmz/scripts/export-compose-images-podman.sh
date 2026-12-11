@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeo pipefail
 
-SCRIPT_VERSION="2.0.0"
+SCRIPT_VERSION="2.1.0"
 COMPOSE_FILE_NAME="compose.podman.yml"
 ARCHIVE_PREFIX="lucy-teamcloud-dmz-podman-images"
 
@@ -60,6 +60,33 @@ require_docker_save_platform() {
   docker save --help 2>&1 | grep -q -- '--platform' || die "Docker CLI does not support 'docker save --platform'. Install or update to a recent Docker Desktop or Docker Engine version."
 }
 
+require_docker_buildx() {
+  docker buildx version >/dev/null 2>&1 || die "Docker buildx is required. Install or update to a recent Docker Desktop or Docker Engine version."
+}
+
+image_platform() {
+  docker image inspect \
+    --format '{{.Os}}/{{.Architecture}}{{if .Variant}}/{{.Variant}}{{end}}' \
+    "$1"
+}
+
+assert_image_platform() {
+  local image="$1"
+  local expected="$2"
+  local actual
+
+  actual="$(image_platform "$image" 2>/dev/null)" || die "Built image not found: $image"
+  [ "$actual" = "$expected" ] || die "Built image has wrong platform: $image is $actual, expected $expected"
+}
+
+# 이 패키지가 직접 빌드하는 이미지와 빌드 디렉터리(DMZ 루트 기준).
+local_build_context() {
+  case "$1" in
+    localhost/lucy-teamcloud-onprem-nginx:*) printf '%s\n' build/nginx ;;
+    *) return 1 ;;
+  esac
+}
+
 script_dir() {
   cd -P "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd
 }
@@ -93,6 +120,7 @@ require_cmd docker
 docker compose version >/dev/null 2>&1 || die "Docker Compose plugin is required: docker compose version"
 docker info >/dev/null 2>&1 || die "Docker daemon is not reachable"
 require_docker_save_platform
+require_docker_buildx
 
 SCRIPT_DIR="$(script_dir)"
 ROOT_DIR="$(resolve_root "$SCRIPT_DIR")"
@@ -121,7 +149,29 @@ docker compose "${COMPOSE_ARGS[@]}" config --images | sort -u > "$TMP_IMAGES"
 log "Pulling registry images..."
 while IFS= read -r image; do
   [ -n "$image" ] || continue
-  docker pull --platform "$TARGET_PLATFORM" "$image"
+  if local_build_context "$image" >/dev/null; then
+    printf '  \033[1;34mSKIP\033[0m build image: %s\n' "$image"
+  else
+    case "$image" in
+      localhost/lucy-teamcloud-onprem-*) die "No build directory for local image: $image" ;;
+    esac
+    docker pull --platform "$TARGET_PLATFORM" "$image"
+  fi
+done < "$TMP_IMAGES"
+
+# 베이스 이미지를 새로 받고(--pull) 캐시 없이(--no-cache) 빌드해, 내보내는 시점의 보안 패치를 넣는다.
+while IFS= read -r image; do
+  [ -n "$image" ] || continue
+  context="$(local_build_context "$image")" || continue
+  log "Building local image: $image"
+  docker buildx build \
+    --platform "$TARGET_PLATFORM" \
+    --pull \
+    --no-cache \
+    --load \
+    -t "$image" \
+    "$ROOT_DIR/$context" </dev/null
+  assert_image_platform "$image" "$TARGET_PLATFORM"
 done < "$TMP_IMAGES"
 
 IMAGES_FILE="$OUTPUT_DIR/${OUTPUT_NAME%.tar.gz}.images.txt"

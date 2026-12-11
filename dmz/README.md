@@ -64,8 +64,9 @@ DMZ nginx는 `INTERNAL_MQTT_UPSTREAM` 뒤에 경로를 붙이지 않고 들어�
 | 인증서 | 불필요 | `certs/server.crt`, `certs/server.key` 필수 |
 
 평문 `ws://`는 암호화되지 않습니다. 공개망에서는 WSS를 권장합니다. WS와 WSS는 같은
-nginx 이미지(`docker.io/library/nginx:1.26-alpine`)를 쓰므로 이미지 묶음은 하나면
-되고, 실행할 때 Compose 파일만 고릅니다.
+nginx 이미지(`lucy-teamcloud-onprem-nginx:1.30.9-alpine`, Podman은 `localhost/` 접두어)를 쓰므로
+이미지 묶음은 하나면 되고, 실행할 때 Compose 파일만 고릅니다. 이 이미지는 공식 nginx 이미지에 빌드
+시점의 Alpine 보안 패치를 반영해 이 패키지가 빌드합니다(`build/nginx/Dockerfile`).
 
 ## 4. 공통 설정값 (`dmz/.env`)
 

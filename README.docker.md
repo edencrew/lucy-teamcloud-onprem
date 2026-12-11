@@ -489,7 +489,7 @@ TUI 대신 명령을 직접 실행하는 별도의 신규 설치 방법입니다
 ### 4.1 설치 루트와 공통 명령 prefix
 
 새 빈 경로 `INSTALL_ROOT`에 전체 소스 스냅샷을 풉니다. 배포된 파일(`compose.docker*.yml`, `nginx/`,
-`postgres/initdb`, `git/`, `broker/`, `auth/`, `tc/`, `studio-dl/`, `init-secrets/`, `scripts/`)은
+`postgres/initdb`, `git/`, `broker/`, `auth/`, `tc/`, `studio-dl/`, `init-secrets/`, `build/`, `scripts/`)은
 수정하지 않습니다. 고객 파일은 `user.env`(0600)와 `customer.override.yml` 두 개만 만들고, 생성물은
 `secrets/`, `nginx/certs/`, 데이터 디렉터리입니다. 서비스가 읽는 스크립트·설정 바인드는 모두 이
 스냅샷 안의 상대 경로이므로 `--project-directory "$INSTALL_ROOT"`가 반드시 필요합니다.
@@ -662,12 +662,14 @@ ls -l license/license.json
 운영 인증서를 미리 넣을 때도 두 파일을 함께 `nginx/certs/`에 둡니다.
 
 실행 위치: 설치 서버, `INSTALL_ROOT`. 레지스트리에 접속 가능한 서버에서 필요한 이미지를 받고
-`init-secrets` 이미지를 빌드한 뒤 전체를 시작합니다.
+이 패키지가 빌드하는 이미지(nginx·Mosquitto는 최신 Alpine 보안 패치 반영, `init-secrets`)를 빌드한 뒤
+전체를 시작합니다.
 
 `init-secrets`는 `compose.docker.init-secrets.yml`로 분리되어 있어 신규 설치 때만 명시적으로 먼저 실행합니다. 업데이트에서는 실행하지 않습니다.
 
 ```bash
 "${TC[@]}" config --quiet &&
+"${TC[@]}" build --pull --no-cache &&
 "${TC_INIT[@]}" run --rm --build init-secrets &&
 "${TC[@]}" up -d
 ```
@@ -852,6 +854,7 @@ init-secrets가 만든 인증서임을 확인해야 합니다. 중간에 실패�
   `init-secrets/Dockerfile`, `init-secrets/docker-entrypoint.sh`, `postgres/initdb/01-create-user.sh`,
   `git/app.ini`, `git/gitea-entrypoint.sh`, `auth/auth-entrypoint.sh`, `tc/tc-entrypoint.sh`,
   `broker/mosquitto.conf`, `scripts/`의 불러오기·이미지 내보내기 스크립트
+  (`image:` 태그와 함께 바뀐 `build/`의 Dockerfile은 태그 전용 변경으로 봅니다)
 - `user.env`, 인증서, 시크릿 또는 데이터 이관 필요
 
 비교 방법은 릴리스 changelog를 우선 보고, 필요하면 이전 릴리스와 새 릴리스의 깨끗한 소스끼리
@@ -882,13 +885,17 @@ diff "$INSTALL_ROOT/compose.docker.yml" "$NEW_SRC/compose.docker.yml"
 실행 위치: 설치 서버, `INSTALL_ROOT`. 각 명령이 성공했을 때만 다음 명령으로 갑니다.
 
 ```bash
+cp -R "$NEW_SRC/build" "$INSTALL_ROOT/"
 "${TC[@]}" config --quiet
 "${TC[@]}" pull --ignore-buildable
+"${TC[@]}" build --pull --no-cache
 "${TC[@]}" up -d --pull never --no-build
 ```
 
-`config --quiet`는 수정한 파일 문법을 확인합니다(출력 없음이 정상). `pull --ignore-buildable`은
-상시 서비스 이미지를 받습니다. `up`은 태그가 바뀐 서비스만 다시 만듭니다.
+`cp`는 새 릴리스의 빌드 파일(`build/`)을 설치 루트에 놓습니다. `config --quiet`는 수정한 파일 문법을
+확인합니다(출력 없음이 정상). `pull --ignore-buildable`은 레지스트리의 상시 서비스 이미지를 받고,
+`build`는 nginx·Mosquitto 이미지를 최신 Alpine 보안 패치로 다시 만듭니다. `up`은 이미지가 바뀐 서비스만
+다시 만듭니다.
 
 ### 6.3 폐쇄망 서버
 
@@ -931,6 +938,36 @@ LC_ALL=C sort -u images/lucy-teamcloud-onprem-docker-images-linux-amd64.images.t
 그 데이터를 다룰 수 있는지는 릴리스마다 다릅니다. 해당 릴리스 안내가 태그 되돌리기를 호환된다고
 명시한 경우에만 그 방법을 쓰고, 그렇지 않으면 업데이트 전 백업을 7.3 기준으로 복원하는 계획을
 서버 관리자와 세웁니다.
+
+### 6.5 v0.0.30 이하에서 v0.0.31로 올릴 때 (nginx·Mosquitto 이미지 교체)
+
+v0.0.31부터 `gw`·`studio-dl`(nginx 1.26 → 1.30.9)과 `broker`(Mosquitto 2.0.22 → 2.0.23)는 공식 이미지를
+그대로 쓰지 않고, 공식 이미지에 Alpine 보안 패치를 반영해 이 패키지가 빌드한 이미지를 씁니다. 이미지
+경로가 바뀌므로 6.1의 태그 전용 절차 대신 아래를 따릅니다. 다른 서비스, `user.env`, 설정 파일, 데이터는
+바뀌지 않습니다. nginx 1.30은 TLS 1.0·1.1을 기본으로 끄므로 TLS 1.2 미만만 지원하는 클라이언트는
+접속할 수 없습니다.
+
+1. 설치 루트 `compose.docker.yml`에서 `gw`·`studio-dl`·`broker`의 `image:` 줄을 아래 값으로 바꾸고, 바로
+   아래에 `build:` 두 줄을 넣습니다. 새 릴리스의 `compose.docker.yml`과 같은 내용입니다. 다른 줄은 그대로
+   둡니다.
+
+```yaml
+  gw:        # studio-dl 도 같은 세 줄
+    image: lucy-teamcloud-onprem-nginx:1.30.9-alpine
+    build:
+      context: ${TC_PAYLOAD_DIR:-.}/build/nginx
+  broker:
+    image: lucy-teamcloud-onprem-mosquitto:2.0.23
+    build:
+      context: ${TC_PAYLOAD_DIR:-.}/build/mosquitto
+```
+
+2. 온라인 서버는 6.2, 폐쇄망 서버는 새 릴리스로 만든 번들로 6.3을 실행합니다.
+3. 6.4로 확인하고, 이미지 안의 nginx 버전을 확인합니다(`nginx version: nginx/1.30.9`).
+
+```bash
+"${TC[@]}" exec gw nginx -v
+```
 
 ## 7. 백업과 복구
 

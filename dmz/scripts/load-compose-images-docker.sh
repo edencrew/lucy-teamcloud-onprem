@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeo pipefail
 
-SCRIPT_VERSION="2.0.0"
+SCRIPT_VERSION="2.1.0"
 RUNTIME="docker"
 ARCHIVE_PREFIX="lucy-teamcloud-dmz-docker-images"
 
@@ -119,8 +119,11 @@ validate_image_list() {
   local image_list="$1"
 
   [ -f "$image_list" ] || die "Image list file not found: $image_list"
-  grep -Fxq "docker.io/library/nginx:1.26-alpine" "$image_list" \
-    || die "This is not a DMZ image list: missing docker.io/library/nginx:1.26-alpine"
+  grep -q '^lucy-teamcloud-onprem-nginx:' "$image_list" \
+    || die "This is not a Docker DMZ image list: missing lucy-teamcloud-onprem-nginx:<tag>"
+  if grep -q '^localhost/lucy-teamcloud-onprem-nginx:' "$image_list"; then
+    die "This looks like a Podman DMZ archive. Use ./scripts/load-compose-images-podman.sh instead."
+  fi
 }
 
 SKIP_CHECKSUM=0

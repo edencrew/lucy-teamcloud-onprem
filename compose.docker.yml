@@ -13,7 +13,9 @@ volumes:
 # 최초 설치 bootstrap 이후의 기동/업데이트 전용이며 비밀을 다시 만들지 않는다.
 services:
   gw:
-    image: docker.io/library/nginx:1.26-alpine
+    image: lucy-teamcloud-onprem-nginx:1.30.9-alpine
+    build:
+      context: ${TC_PAYLOAD_DIR:-.}/build/nginx
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     networks:
@@ -106,7 +108,9 @@ services:
       - ${TC_PAYLOAD_DIR:-.}/postgres/initdb:/docker-entrypoint-initdb.d:ro
 
   broker:
-    image: docker.io/library/eclipse-mosquitto:2.0.22
+    image: lucy-teamcloud-onprem-mosquitto:2.0.23
+    build:
+      context: ${TC_PAYLOAD_DIR:-.}/build/mosquitto
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     volumes:
@@ -235,7 +239,9 @@ services:
   # 피드를 렌더링한 뒤 current 심링크를 바꾸면, 이 nginx 가 그 current 를 그대로 서빙한다.
   # 첫 업로드 전에는 current 가 없어 /studio/* 가 404 다(/healthz 는 200).
   studio-dl:
-    image: docker.io/library/nginx:1.26-alpine
+    image: lucy-teamcloud-onprem-nginx:1.30.9-alpine
+    build:
+      context: ${TC_PAYLOAD_DIR:-.}/build/nginx
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     volumes:

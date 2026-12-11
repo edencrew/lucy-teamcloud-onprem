@@ -11,7 +11,7 @@ volumes:
 
 services:
   gw:
-    image: docker.io/library/nginx:1.26-alpine
+    image: localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     networks:
@@ -114,7 +114,7 @@ services:
       - ${TC_PAYLOAD_DIR:-.}/postgres/initdb:/docker-entrypoint-initdb.d:ro,z
 
   broker:
-    image: docker.io/library/eclipse-mosquitto:2.0.22
+    image: localhost/lucy-teamcloud-onprem-mosquitto:2.0.23
     platform: ${TARGET_PLATFORM:-linux/amd64}
     # rootless: 호스트 설치 계정 = 컨테이너 mosquitto(1883). persistence/log 가 호스트 소유로 생성된다.
     userns_mode: "keep-id:uid=1883,gid=1883"
@@ -255,7 +255,7 @@ services:
   # 피드를 렌더링한 뒤 current 심링크를 바꾸면, 이 nginx 가 그 current 를 그대로 서빙한다.
   # 첫 업로드 전에는 current 가 없어 /studio/* 가 404 다(/healthz 는 200).
   studio-dl:
-    image: docker.io/library/nginx:1.26-alpine
+    image: localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     volumes:

@@ -17,7 +17,7 @@
 |--------|-----------|
 | DMZ 서버 | Podman, `podman compose`가 동작하는 Compose 실행 도구(`podman compose version`으로 확인), `curl` |
 | DMZ 서버 | TeamCloud 설치에 쓴 것과 같은 릴리스의 `dmz/` 디렉터리 전체 |
-| 온라인 PC (폐쇄망일 때만) | Docker Engine + Compose 플러그인(`docker save --platform` 지원). Podman용 묶음도 내보내기 스크립트는 Docker CLI를 씁니다 |
+| 온라인 PC (폐쇄망일 때만) | Docker Engine + Compose 플러그인 + Buildx(`docker save --platform` 지원). Podman용 묶음도 내보내기 스크립트는 Docker CLI를 씁니다 |
 | WSS일 때 | `mqtt.example.com`용 인증서·개인키 (PEM) |
 
 - 아래 명령은 Bash 셸에서 실행합니다. 각 PC/서버에서 소스를 푼 실제 경로를 먼저 지정하고,
@@ -117,18 +117,20 @@ grep -n -A3 'ports:' compose.podman.yml        # WSS면 compose.podman.wss.yml
 WS:
 
 ```bash
-podman compose --env-file .env -f compose.podman.yml pull
-podman compose --env-file .env -f compose.podman.yml up -d
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine ./build/nginx
+podman compose --env-file .env -f compose.podman.yml up -d --no-build
 ```
 
 WSS:
 
 ```bash
-podman compose --env-file .env -f compose.podman.wss.yml pull
-podman compose --env-file .env -f compose.podman.wss.yml up -d
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine ./build/nginx
+podman compose --env-file .env -f compose.podman.wss.yml up -d --no-build
 ```
 
-5절(상태 확인)로 갑니다.
+`podman build`는 공식 nginx 이미지를 받아 최신 Alpine 보안 패치를 반영한 이미지를 만듭니다. 태그는
+Compose 파일의 `image:` 값과 같아야 합니다. `podman compose pull`은 `localhost/` 이미지를 레지스트리에서
+받으려다 실패하므로 쓰지 않습니다. 5절(상태 확인)로 갑니다.
 
 ## 4-B. 실행 — 폐쇄망 DMZ 서버
 
@@ -140,7 +142,8 @@ cd "$DMZ_ROOT"
 # arm64 서버용이면: TARGET_PLATFORM=linux/arm64 ./scripts/export-compose-images-podman.sh
 ```
 
-WS·WSS 공용 묶음 하나가 `images/`에 생깁니다.
+스크립트가 공식 nginx 이미지에 최신 Alpine 보안 패치를 반영해 빌드하고, WS·WSS 공용 묶음 하나를
+`images/`에 만듭니다.
 
 ```text
 images/lucy-teamcloud-dmz-podman-images-linux-amd64.tar.gz
@@ -156,7 +159,7 @@ TeamCloud 본체 이미지 묶음과도 다른 파일입니다.
 
 ### ② DMZ 서버로 옮길 것
 
-`dmz/` 디렉터리 전체(Compose 파일, `nginx/`, `certs/`, `scripts/`, `.env.example`)와
+`dmz/` 디렉터리 전체(Compose 파일, `build/`, `nginx/`, `certs/`, `scripts/`, `.env.example`)와
 `images/`의 위 파일들. 특히 `.tar.gz`, `.tar.gz.sha256`, `.images.txt`는 반드시 함께
 옮깁니다. `.sha256`이 없으면 스크립트가 경고만 하고 체크섬 검사를 건너뜁니다.
 필수 파일이 하나라도 없으면 불러오지 말고 다시 전달받으세요. `.archive-images.txt`와
@@ -178,13 +181,11 @@ cp -n "<BUNDLE_DIR>/lucy-teamcloud-dmz-podman-images-linux-amd64.tar.gz" \
 ```bash
 cd "$DMZ_ROOT"
 ./scripts/load-compose-images-podman.sh ./images/lucy-teamcloud-dmz-podman-images-linux-amd64.tar.gz
-podman image inspect docker.io/library/nginx:1.26-alpine --format '{{.Id}}'
+podman image inspect localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine --format '{{.Id}}'
 ```
 
-체크섬·gzip 검사 후 `OK   docker.io/library/nginx:1.26-alpine`와
-`[INFO] Load complete.`가 나오면 성공입니다. 이미지가 `localhost/nginx:1.26-alpine`
-으로 들어온 경우 스크립트가 `docker.io/library/nginx:1.26-alpine` 태그를 붙여 줍니다.
-`[ERROR]`가 나오면 멈추고 파일을 다시 옮기세요(`--skip-*` 옵션으로 넘기지 마세요).
+체크섬·gzip 검사 후 `OK   localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine`와
+`[INFO] Load complete.`가 나오면 성공입니다. `[ERROR]`가 나오면 멈추고 파일을 다시 옮기세요(`--skip-*` 옵션으로 넘기지 마세요).
 
 ### ④ DMZ 서버: 실행
 
@@ -335,9 +336,13 @@ diff compose.podman.yml /path/to/new-release/dmz/compose.podman.yml
 ```
 
 - 서비스와 이미지 경로는 같고 태그만 바뀌었으면: 지금 파일의 `image:` 태그만
-  새 값으로 고칩니다. 인터넷이면 `pull`, 폐쇄망이면 새 릴리스로 4-B ①~③을 반복한 뒤
-  `up -d --no-build`를 실행합니다. 이미지 전용 업데이트 전에 `down`하지 않습니다.
-  `.env`, `certs/`, 포트 설정은 그대로 둡니다.
+  새 값으로 고칩니다. 인터넷이면 새 릴리스의 `build/`를 복사한 뒤 4-A의 `podman build`, 폐쇄망이면
+  새 릴리스로 4-B ①~③을 반복한 뒤 `up -d --no-build`를 실행합니다. 이미지 전용 업데이트 전에
+  `down`하지 않습니다. `.env`, `certs/`, 포트 설정은 그대로 둡니다.
+- v0.0.30 이하에서 올릴 때: 이미지 경로가 `docker.io/library/nginx:1.26-alpine`에서
+  `localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine`으로 바뀝니다. 운영 Compose 파일의 `image:` 줄을
+  새 값으로 바꾸고(새 릴리스 파일과 같게), 인터넷이면 새 릴리스의 `build/`를 `dmz/`에 복사한 뒤 위와 같이
+  실행합니다. nginx 1.30은 TLS 1.0·1.1을 기본으로 끕니다.
 - 이미지 경로나 환경 변수·템플릿·볼륨·명령 등 구조가 바뀌었으면: 이미지 전용 절차를
   중단하고 해당 릴리스의 이관 안내와 관리자 작업 계획을 따릅니다. 운영 Compose를
   통째로 덮거나 `.env`를 다시 만들지 않습니다.

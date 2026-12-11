@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 set -Eeo pipefail
 
-SCRIPT_VERSION="2.0.0"
-BUILD_IMAGE="lucy-teamcloud-onprem-init-secrets:offline"
+SCRIPT_VERSION="2.1.0"
 
 log() {
   printf '\n\033[1;34m[INFO]\033[0m %s\n' "$*"
@@ -18,7 +17,8 @@ show_help() {
 export-compose-images-docker.sh
 
 DESCRIPTION
-  Export images required by compose.docker.yml into a tar.gz archive.
+  Export images required by compose.docker.yml and
+  compose.docker.init-secrets.yml into a tar.gz archive.
 
 USAGE
   ./scripts/export-compose-images-docker.sh [OPTIONS]
@@ -76,6 +76,16 @@ assert_image_platform() {
   [ "$actual" = "$expected" ] || die "Built image has wrong platform: $image is $actual, expected $expected"
 }
 
+# 이 패키지가 직접 빌드하는 이미지와 빌드 디렉터리(프로젝트 루트 기준). 그 밖의 이미지는 레지스트리에서 받는다.
+local_build_context() {
+  case "$1" in
+    lucy-teamcloud-onprem-init-secrets:*) printf '%s\n' init-secrets ;;
+    lucy-teamcloud-onprem-nginx:*) printf '%s\n' build/nginx ;;
+    lucy-teamcloud-onprem-mosquitto:*) printf '%s\n' build/mosquitto ;;
+    *) return 1 ;;
+  esac
+}
+
 script_dir() {
   cd -P "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd
 }
@@ -121,12 +131,16 @@ PLATFORM_SAFE="$(printf '%s' "$TARGET_PLATFORM" | tr '/:' '--')"
 OUTPUT_DIR="${OUTPUT_DIR:-$ROOT_DIR/images}"
 OUTPUT_NAME="${OUTPUT_NAME:-lucy-teamcloud-onprem-docker-images-$PLATFORM_SAFE.tar.gz}"
 ARCHIVE_PATH="$OUTPUT_DIR/$OUTPUT_NAME"
-COMPOSE_ARGS=(--env-file "$ROOT_DIR/.env.example" -f "$ROOT_DIR/compose.docker.yml")
+COMPOSE_ARGS=(
+  --env-file "$ROOT_DIR/.env.example"
+  -f "$ROOT_DIR/compose.docker.yml"
+  -f "$ROOT_DIR/compose.docker.init-secrets.yml"
+)
 
 mkdir -p "$OUTPUT_DIR"
 
 log "Project root: $ROOT_DIR"
-log "Compose file: compose.docker.yml"
+log "Compose files: compose.docker.yml compose.docker.init-secrets.yml"
 log "Target platform: $TARGET_PLATFORM"
 
 log "Validating compose config..."
@@ -140,20 +154,30 @@ docker compose "${COMPOSE_ARGS[@]}" config --images | sort -u > "$TMP_IMAGES"
 log "Pulling registry images..."
 while IFS= read -r image; do
   [ -n "$image" ] || continue
-  if [ "$image" = "$BUILD_IMAGE" ]; then
+  if local_build_context "$image" >/dev/null; then
     printf '  \033[1;34mSKIP\033[0m build image: %s\n' "$image"
   else
+    case "$image" in
+      lucy-teamcloud-onprem-*) die "No build directory for local image: $image" ;;
+    esac
     docker pull --platform "$TARGET_PLATFORM" "$image"
   fi
 done < "$TMP_IMAGES"
 
-log "Building local image: $BUILD_IMAGE"
-docker buildx build \
-  --platform "$TARGET_PLATFORM" \
-  --load \
-  -t "$BUILD_IMAGE" \
-  "$ROOT_DIR/init-secrets"
-assert_image_platform "$BUILD_IMAGE" "$TARGET_PLATFORM"
+# 베이스 이미지를 새로 받고(--pull) 캐시 없이(--no-cache) 빌드해, 내보내는 시점의 보안 패치를 넣는다.
+while IFS= read -r image; do
+  [ -n "$image" ] || continue
+  context="$(local_build_context "$image")" || continue
+  log "Building local image: $image"
+  docker buildx build \
+    --platform "$TARGET_PLATFORM" \
+    --pull \
+    --no-cache \
+    --load \
+    -t "$image" \
+    "$ROOT_DIR/$context" </dev/null
+  assert_image_platform "$image" "$TARGET_PLATFORM"
+done < "$TMP_IMAGES"
 
 IMAGES_FILE="$OUTPUT_DIR/${OUTPUT_NAME%.tar.gz}.images.txt"
 ARCHIVE_IMAGES_FILE="$OUTPUT_DIR/${OUTPUT_NAME%.tar.gz}.archive-images.txt"

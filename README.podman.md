@@ -625,10 +625,14 @@ cp /path/to/license.json license/license.json
 
 ```bash
 podman build -t localhost/lucy-teamcloud-onprem-init-secrets:offline ./init-secrets
-podman compose --env-file .env -f compose.podman.yml pull
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine ./build/nginx
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-mosquitto:2.0.23 ./build/mosquitto
+sed -n 's/^[[:space:]]*image:[[:space:]]*//p' compose.podman.yml | grep -v '^localhost/' | LC_ALL=C sort -u | xargs -n1 podman pull
 ```
 
-이어서 4.6으로 갑니다.
+`localhost/` 이미지는 이 패키지가 빌드합니다(nginx·Mosquitto는 공식 이미지에 최신 Alpine 보안 패치 반영).
+마지막 줄은 나머지 레지스트리 이미지만 받습니다. `podman compose pull`은 `localhost/` 이미지까지
+레지스트리에서 받으려다 실패하므로 쓰지 않습니다. 이어서 4.6으로 갑니다.
 
 #### 4.5.2 폐쇄망 서버
 
@@ -754,6 +758,7 @@ rootless Podman을 SSH 세션에서 운영하면 로그아웃 때 `/run/user/<ui
   `init-secrets/Dockerfile`, `init-secrets/docker-entrypoint.sh`, `postgres/initdb/01-create-user.sh`,
   `git/app.ini`, `git/gitea-entrypoint.sh`, `auth/auth-entrypoint.sh`, `tc/tc-entrypoint.sh`,
   `broker/mosquitto.conf`, `scripts/`의 불러오기·이미지 내보내기 스크립트
+  (`image:` 태그와 함께 바뀐 `build/`의 Dockerfile은 태그 전용 변경으로 봅니다)
 - `.env`, 인증서, 시크릿 또는 데이터 이관 필요
 
 비교는 릴리스 changelog를 우선 보고, 필요하면 이전 릴리스와 새 릴리스의 깨끗한 소스끼리 합니다.
@@ -779,10 +784,16 @@ diff "$INSTALL_ROOT/compose.podman.init-secrets.yml" "$NEW_SRC/compose.podman.in
 실행 위치: 설치 서버, `INSTALL_ROOT`, 설치한 계정·모드. 성공했을 때만 다음 명령으로 갑니다.
 
 ```bash
+cp -R "$NEW_SRC/build" "$INSTALL_ROOT/"
 podman compose --env-file .env -f compose.podman.yml config >/dev/null
-podman compose --env-file .env -f compose.podman.yml pull
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine ./build/nginx
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-mosquitto:2.0.23 ./build/mosquitto
+sed -n 's/^[[:space:]]*image:[[:space:]]*//p' compose.podman.yml | grep -v '^localhost/' | LC_ALL=C sort -u | xargs -n1 podman pull
 podman compose --env-file .env -f compose.podman.yml up -d --no-build
 ```
+
+`cp`는 새 릴리스의 빌드 파일(`build/`)을 설치 루트에 놓고, `podman build`는 nginx·Mosquitto 이미지를
+최신 Alpine 보안 패치로 다시 만듭니다. 빌드 태그는 새 `compose.podman.yml`의 `image:` 값과 같아야 합니다.
 
 ### 6.3 폐쇄망 서버
 
@@ -820,6 +831,31 @@ podman compose --env-file .env -f compose.podman.yml logs --tail=100 tc-be
 새 버전이 한 번이라도 기동했다면 DB·Gitea 데이터가 새 버전 형식으로 바뀌었을 수 있습니다. 해당 릴리스
 안내가 태그 되돌리기를 호환된다고 명시한 경우에만 그 방법을 쓰고, 그렇지 않으면 업데이트 전 백업을 7.3
 기준으로 복원하는 계획을 서버 관리자와 세웁니다.
+
+### 6.5 v0.0.30 이하에서 v0.0.31로 올릴 때 (nginx·Mosquitto 이미지 교체)
+
+v0.0.31부터 `gw`·`studio-dl`(nginx 1.26 → 1.30.9)과 `broker`(Mosquitto 2.0.22 → 2.0.23)는 공식 이미지를
+그대로 쓰지 않고, 공식 이미지에 Alpine 보안 패치를 반영해 이 패키지가 빌드한 이미지를 씁니다. 이미지
+경로가 바뀌므로 6.1의 태그 전용 절차 대신 아래를 따릅니다. 다른 서비스, `.env`, 설정 파일, 데이터는
+바뀌지 않습니다. nginx 1.30은 TLS 1.0·1.1을 기본으로 끄므로 TLS 1.2 미만만 지원하는 클라이언트는
+접속할 수 없습니다.
+
+1. 설치 루트 `compose.podman.yml`에서 `gw`·`studio-dl`·`broker`의 `image:` 줄만 아래 값으로 바꿉니다.
+   새 릴리스의 `compose.podman.yml`과 같은 값입니다.
+
+```yaml
+  gw:        # studio-dl 도 같은 값
+    image: localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine
+  broker:
+    image: localhost/lucy-teamcloud-onprem-mosquitto:2.0.23
+```
+
+2. 온라인 서버는 6.2, 폐쇄망 서버는 새 릴리스로 만든 Podman용 번들로 6.3을 실행합니다.
+3. 6.4로 확인하고, 이미지 안의 nginx 버전을 확인합니다(`nginx version: nginx/1.30.9`).
+
+```bash
+podman compose --env-file .env -f compose.podman.yml exec gw nginx -v
+```
 
 ## 7. 백업과 복구
 
