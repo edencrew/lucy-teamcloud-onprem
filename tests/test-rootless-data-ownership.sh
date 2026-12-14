@@ -546,6 +546,17 @@ grep -q 'LUCY_ADMIN_NAME must keep its install-time value' "$T/out" || fail "ren
 [ ! -e "$T/ready" ] || fail "renamed admin must not create readiness marker"
 pass "renamed LUCY_ADMIN_NAME keeps git unhealthy with a fix hint"
 
+# no password at all (no shared key and LUCY_ADMIN_PASSWORD removed from the env file): stop before touching Gitea
+T="$WORK/sync-nopw"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:pw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 LUCY_ADMIN_PASSWORD=
+gw_settle "$T" || { cat "$T/out" >&2; fail "no-password settle"; }
+grep -q '^ERROR: no password for the Gitea admin user' "$T/out" || { cat "$T/out" >&2; fail "no-password message"; }
+grep -q 'set it again in the env file' "$T/out" || fail "no-password fix hint"
+grep -q '^su-exec git gitea admin' "$T/calls" && fail "no-password must not run gitea CLI"
+grep -q '^curl -K' "$T/calls" && fail "no-password must not try API auth"
+[ ! -e "$T/ready" ] || fail "no-password must not create readiness marker"
+pass "missing Git admin password keeps git unhealthy with a fix hint"
+
 # a readiness marker left by a previous start (container restart keeps /tmp) is removed before anything else
 T="$WORK/sync-stale"; mkdir -p "$T"; : > "$T/ready"; : > "$T/health-down"
 gw_run "$T" 0 USER_UID=4242 USER_GID=4343

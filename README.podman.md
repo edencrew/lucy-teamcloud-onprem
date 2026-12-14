@@ -86,7 +86,7 @@ podman compose version
 | 접속 호스트 | 클라이언트가 실제로 쓰는 DNS 이름 또는 IPv4. `localhost`/`127.0.0.1` 금지. TUI는 IPv6를 받지 않음 |
 | 프로토콜과 호스트 포트 | `https` 권장. rootless에서는 1024 이상(기본 `18080`/`18443`). HTTP와 HTTPS 포트는 서로 달라야 함 |
 | MQTT 주소 | 기본은 같은 게이트웨이의 `ws(s)://<host>:<port>/mqtt`. DMZ 프록시를 쓰면 외부 클라이언트용 주소(`PUBLIC_BROKER_WS_URL`)만 DMZ 주소 |
-| 관리자 이메일/password | 이메일이 로그인 ID. 비밀번호를 보관할 승인된 방법을 먼저 정함 |
+| 관리자 계정 | 수동 설치는 설치 뒤 처음 접속해 만듦, TUI는 입력한 이메일·비밀번호. 이메일이 로그인 ID. 비밀번호를 보관할 승인된 방법을 먼저 정함 |
 | DB 계정 | 최초 기동 뒤 바꾸면 로그인·DB 연결이 깨짐. DB 비밀번호는 `[A-Za-z0-9._~-]` 문자만 |
 | TLS 인증서(선택) | 운영 `crt`/`key`. 없으면 `init-secrets`가 자체 서명 인증서를 만들어 브라우저 경고가 남 |
 
@@ -530,8 +530,7 @@ vi .env
 | `EXTERNAL_URL` | 사용자가 접속하는 `http(s)://host:port`. `localhost`/`127.0.0.1` 금지 |
 | `BROKER_WS_URL` | TC 본체 게이트웨이의 `/mqtt`. `https`면 `wss://`, `http`면 `ws://` |
 | `PUBLIC_BROKER_WS_URL` | 외부 클라이언트가 붙는 `/mqtt`. DMZ 프록시가 없으면 `BROKER_WS_URL`과 같은 값 |
-| `LUCY_ADMIN_EMAIL`, `LUCY_ADMIN_PASSWORD` | 관리자 계정. 비밀번호는 8자 이상. 최초 기동 때만 적용 |
-| `LUCY_ADMIN_NAME` | `admin` 그대로 둡니다. 설치 뒤 바꾸면 서비스가 기동하지 않습니다 |
+| `LUCY_ADMIN_NAME` | Git 저장소 관리자 이름. `admin` 그대로 둡니다. 설치 뒤 바꾸면 서비스가 기동하지 않습니다 |
 | `DB_ROOT_PASSWORD`, `DB_USERNAME`, `DB_PASSWORD` | DB 계정. 최초 기동 때만 적용 |
 | `TZ` | 예: `Asia/Seoul` |
 | `HOST_UID`, `HOST_GID` | Gitea 컨테이너 사용자 UID/GID(기본 1000) |
@@ -543,8 +542,7 @@ vi .env
   encoding되지 않으므로 `[A-Za-z0-9._~-]` 문자만 씁니다.
 - `HOST_UID`/`HOST_GID`는 Gitea 프로세스의 UID/GID만 정합니다. rootless의 subuid 매핑,
   SELinux, 마운트된 디스크 권한 문제를 해결하지 않습니다.
-- 관리자 이메일·비밀번호는 최초 기동 때 계정을 만들 때만 씁니다. 그 뒤 `.env`에서
-  `LUCY_ADMIN_PASSWORD`를 바꿔도 로그인 비밀번호는 바뀌지 않습니다. Git 연동에는 영향이 없습니다.
+- 관리자 계정은 `.env`에 적지 않습니다. 설치 뒤 처음 접속한 화면에서 만듭니다([4.7](#47-성공-확인)).
 - DB 값은 최초 기동 뒤 `.env`에서 바꿔도 기존 DB에 반영되지 않고 DB 연결이 실패합니다. 바꿔야 하면
   해당 서비스가 지원하는 방법으로 서버 관리자 승인 아래 진행하고, 계정 변경을 위해 데이터를 지우거나
   재설치하지 않습니다.
@@ -686,7 +684,10 @@ podman compose --env-file .env -f compose.podman.yml logs --tail=100 tc-be
 ```
 
 9개 서비스가 `Up`이고 healthcheck가 있는 `db`, `auth-be`, `tc-be`, `studio-dl`이 healthy가 되면
-정상입니다. `EXTERNAL_URL`로 로그인하고 실제 클라이언트의 `/mqtt` 연결과 메시지 송수신을 따로 확인합니다
+정상입니다. 설치 직후 `EXTERNAL_URL`에 처음 접속하면 로그인 대신 관리자 계정 만들기 화면이 나옵니다.
+계정을 만들면 그 계정으로 로그인되고, 이어지는 조직 초기화 화면에서 조직 이름을 정합니다(관리자만 가능).
+처음 접속한 사람이 관리자가 되므로 다른 사용자에게 주소를 알리기 전에 합니다.
+실제 클라이언트의 `/mqtt` 연결과 메시지 송수신을 따로 확인합니다
 ([3.12](#312-설치-후-확인과-주의사항)의 설치 후 확인 표와 같은 기준). 이어서
 [Studio 릴리스 업로드](README.md#studio-릴리스-업로드)를 합니다. 첫 업로드 전 `/studio/*` 404는 정상입니다.
 
@@ -856,6 +857,56 @@ v0.0.31부터 `gw`·`studio-dl`(nginx 1.26 → 1.30.9)과 `broker`(Mosquitto 2.0
 
 ```bash
 podman compose --env-file .env -f compose.podman.yml exec gw nginx -v
+```
+
+### 6.6 v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때 (관리자 계정·Git 연동)
+
+v0.0.33부터 바뀌는 점:
+
+- 새 설치는 관리자 계정을 `.env`가 아니라 처음 접속한 화면에서 만듭니다. 기존 설치는 계정이 이미
+  있으므로 그대로 로그인합니다.
+- `git`이 기동할 때마다 Gitea 관리자 비밀번호를 `tc-be`와 같은 값으로 맞춥니다. 맞추지 못하면 `git`이
+  healthy가 되지 않아 `tc-be`도 기동하지 않고, `git` 로그의 `ERROR:` 줄에 원인과 조치가 남습니다.
+- `auth-be`는 새 버전으로 처음 기동할 때 DB를 자동으로 바꿉니다. 바뀐 DB로는 이전 버전을 쓸 수 없습니다.
+
+Compose 외 운영 파일도 바뀌므로 6.1의 태그 전용 절차 대신 아래를 따릅니다. v0.0.30 이하는 6.5의
+nginx·Mosquitto 변경도 함께 들어오므로 6.5의 설명을 먼저 읽습니다(6.5의 Compose 수정은 아래 3단계가
+대신합니다). v0.0.26 이하는 이 절차로 올리지 않고 문의합니다.
+
+1. [7.2](#72-정지-후-백업)대로 백업합니다.
+2. 지금 설정을 확인합니다.
+   - `.env`는 그대로 둡니다. 특히 `LUCY_ADMIN_PASSWORD`는 지우지 않습니다. 기존 설치는 이 값으로
+     Gitea 관리자 비밀번호를 맞춥니다(로그인 비밀번호와는 무관). 비우면 `git`이 기동하지 않고, 바꾸면
+     다음 `up` 때 몇 초 동안 Git 기능이 실패할 수 있습니다. `LUCY_ADMIN_EMAIL`은 더 이상 쓰지 않습니다.
+   - `LUCY_ADMIN_NAME`을 설치 뒤 바꾼 적이 있으면 설치 때 값으로 되돌립니다.
+   - override 파일 등에서 `tc-be`의 `GIT_PASSWORD`를 따로 정했다면 그 설정을 지웁니다.
+   - [4.3](#43-호스트-포트와-url)에서 `gw.ports`의 호스트 포트를 바꿨다면 지금 값을 적어 둡니다
+     (`grep -n -A2 '    ports:' "$INSTALL_ROOT/compose.podman.yml"`). 그 밖에 설치 루트의
+     `compose.podman.yml`을 6.5 외에 직접 고친 적이 있으면 멈추고 문의합니다.
+3. 새 릴리스 소스를 `NEW_SRC`로 지정하고 아래 세 파일을 함께 바꿉니다. 하나만 바꾸면 `git`이 healthy가
+   되지 않거나 `tc-be`가 Gitea 인증에 실패합니다. 이전 파일은 새 백업 디렉터리에 복사해 둡니다.
+   바꾼 뒤 적어 둔 호스트 포트를 새 `compose.podman.yml`의 `gw.ports`에 다시 적습니다.
+
+```bash
+NEW_SRC="/opt/src/lucy-teamcloud-onprem-<새버전>"   # 실제 경로로 바꾸세요
+cd "$INSTALL_ROOT" &&
+FILE_BACKUP="$HOME/teamcloud-files-backup-$(date +%Y%m%d-%H%M%S)" &&
+mkdir "$FILE_BACKUP" &&
+cp -p compose.podman.yml git/gitea-entrypoint.sh tc/tc-entrypoint.sh "$FILE_BACKUP/" &&
+cp "$NEW_SRC/compose.podman.yml" compose.podman.yml &&
+cp "$NEW_SRC/git/gitea-entrypoint.sh" git/gitea-entrypoint.sh &&
+cp "$NEW_SRC/tc/tc-entrypoint.sh" tc/tc-entrypoint.sh
+```
+
+4. 온라인 서버는 6.2, 폐쇄망 서버는 새 릴리스로 만든 번들로 6.3을 실행합니다. `init-secrets`는 다시
+   실행하지 않습니다.
+5. 6.4로 확인합니다. `git`이 healthy가 되지 않으면
+   `podman compose --env-file .env -f compose.podman.yml logs --tail=50 git`의 `ERROR:` 줄대로 고친 뒤
+   `git`을 다시 만들고 전체를 올립니다.
+
+```bash
+podman compose --env-file .env -f compose.podman.yml up -d --force-recreate --no-deps git
+podman compose --env-file .env -f compose.podman.yml up -d --no-build
 ```
 
 ## 7. 백업과 복구

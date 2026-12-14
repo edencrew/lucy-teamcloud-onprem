@@ -71,10 +71,11 @@ bash devora/prepare-media.sh docker --existing-image --be-repo DIR --be-image RE
 ## 3. TC 첫 조직 초기화
 
 OIDC 로그인 성공은 시스템 초기화가 아닙니다. 초기화 전에는 API가 `503 System is not initialized`를 돌려줄 수 있습니다.
+초기화는 관리자(ADMIN) 계정만 할 수 있습니다. 새 설치의 관리자 계정은 설치 뒤 처음 접속한 화면에서 만듭니다.
 
-1. 일반 화면의 `/initialize`에서 첫 조직을 만들어도 됩니다.
-2. API로 할 때는 실제 OIDC 로그인으로 받은 정상 access token으로
-   `POST /api/v1/system/initialize`를 호출합니다. body 필드:
+1. 일반 화면의 `/initialize`에서 관리자 계정으로 첫 조직을 만들어도 됩니다.
+2. API로 할 때는 관리자 계정으로 실제 OIDC 로그인해 받은 정상 access token으로
+   `POST /api/v1/system/initialize`를 호출합니다. PAT나 관리자가 아닌 계정의 token은 쓸 수 없습니다. body 필드:
    - `orgName`: 비어 있지 않은 소문자·숫자·하이픈
    - `orgDisplayName`: 비어 있지 않은 표시 이름
 3. 성공 응답은 `201`입니다(예전 문서의 `200`과 다르며, 소스와 실험실 시험 모두 `201`).
@@ -82,7 +83,9 @@ OIDC 로그인 성공은 시스템 초기화가 아닙니다. 초기화 전에�
 4. 이어서 `GET /api/v1/me/orgs`로 확인합니다. 이 응답은 배열이며, 만든 조직에 해당하는 항목의 `id`가
    POST의 `organization.id`와 같아야 합니다. 그 값이 실제 `DEPLOYMENT_ORG_ID`입니다.
 5. `409`(이미 초기화됨)면 멈춥니다. 다시 초기화하지 말고 `GET /api/v1/me/orgs`로 기존 조직을 확인합니다.
-   `403`(`License not initialized`/`License has expired` 등 license 미적재·만료, 또는 on-prem 환경이 아님)이면
+   `403` 본문의 `code`가 `INITIALIZE_ADMIN_REQUIRED`면 관리자가 아닌 계정의 token입니다. 관리자 계정으로
+   다시 로그인해 받은 token으로 호출합니다.
+   그 밖의 `403`(`License not initialized`/`License has expired` 등 license 미적재·만료, 또는 on-prem 환경이 아님)이면
    멈추고 license·배포 환경을 관리자와 확인합니다.
 
 하지 말 것: UUID 지어내기, 가짜 JWT, DB 직접 쓰기, 일반 `POST /orgs`(on-prem에서는 잘못된 SaaS 경로),

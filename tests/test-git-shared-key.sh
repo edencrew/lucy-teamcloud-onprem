@@ -61,7 +61,7 @@ svc() { awk -v s="  $2:" '$0==s{p=1;next} p&&/^  [^ ]/{p=0} p&&/^[^ ]/{p=0} p' "
 for f in compose.docker.yml compose.podman.yml; do
   svc "$f" tc-be | grep -q 'tc-entrypoint.sh:/tc-entrypoint.sh' || fail "$f tc-be must mount tc-entrypoint.sh"
   svc "$f" tc-be | grep -q 'entrypoint: \["/bin/sh", "/tc-entrypoint.sh"\]' || fail "$f tc-be must run tc-entrypoint.sh"
-  svc "$f" tc-be | grep -qx '      GIT_PASSWORD: ${LUCY_ADMIN_PASSWORD}' || fail "$f tc-be GIT_PASSWORD default for installs without a shared key"
+  svc "$f" tc-be | grep -qx '      GIT_PASSWORD: ${LUCY_ADMIN_PASSWORD:-}' || fail "$f tc-be GIT_PASSWORD default for installs without a shared key"
   svc "$f" tc-be | grep -A1 '^      git:$' | grep -q 'condition: service_healthy' || fail "$f tc-be must wait for git healthy"
   for s in git tc-be; do
     svc "$f" "$s" | grep -q '\./secrets:/run/secrets:ro' || fail "$f $s must mount secrets"
@@ -69,10 +69,18 @@ for f in compose.docker.yml compose.podman.yml; do
   # both sides must fall back to the same variables (git: wrapper reads LUCY_ADMIN_*; tc-be: GIT_* from them)
   svc "$f" tc-be | grep -qx '      GIT_USERNAME: ${LUCY_ADMIN_NAME}' || fail "$f tc-be GIT_USERNAME"
   svc "$f" git | grep -qx '      - LUCY_ADMIN_NAME=${LUCY_ADMIN_NAME}' || fail "$f git LUCY_ADMIN_NAME"
-  svc "$f" git | grep -qx '      - LUCY_ADMIN_PASSWORD=${LUCY_ADMIN_PASSWORD}' || fail "$f git LUCY_ADMIN_PASSWORD"
+  svc "$f" git | grep -qx '      - LUCY_ADMIN_PASSWORD=${LUCY_ADMIN_PASSWORD:-}' || fail "$f git LUCY_ADMIN_PASSWORD"
+  # the admin account is created on first access, not from env values
+  svc "$f" auth-be | grep -E '^ +ADMIN_(EMAIL|PASSWORD|NAME):' && fail "$f auth-be must not seed the admin from env"
+  grep -q 'LUCY_ADMIN_EMAIL' "$ROOT/$f" && fail "$f must not read LUCY_ADMIN_EMAIL"
 done
 # the wrapper and tc-entrypoint pick the same value: shared key first, then the LUCY_ADMIN_PASSWORD-based default
 grep -qx 'GIT_ADMIN_PASSWORD="${TC_GIT_PASSWORD:-$LUCY_ADMIN_PASSWORD}"' "$ROOT/git/gitea-entrypoint.sh" || fail "gitea wrapper password rule"
 grep -qx 'export GIT_PASSWORD="${TC_GIT_PASSWORD:-$GIT_PASSWORD}"' "$TC" || fail "tc-entrypoint password rule"
 pass "compose: tc-be reads the shared key via tc-entrypoint.sh and waits for git (docker, podman)"
+
+# new installs: no admin email/password in the env template; the Gitea admin name stays
+grep -Eq '^(LUCY_ADMIN_EMAIL|LUCY_ADMIN_PASSWORD)=' "$ROOT/.env.example" && fail ".env.example must not set the admin email/password"
+grep -qx 'LUCY_ADMIN_NAME=admin' "$ROOT/.env.example" || fail ".env.example must keep LUCY_ADMIN_NAME=admin"
+pass ".env.example: admin account comes from first access, LUCY_ADMIN_NAME stays"
 echo "all git shared key tests passed"
