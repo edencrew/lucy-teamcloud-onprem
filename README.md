@@ -105,7 +105,7 @@ TUI는 신규 설치만 지원하며 기존 설치의 업데이트·이관과 �
 | `EXTERNAL_URL` | 사용자가 브라우저로 접속하는 `http(s)://host[:port]`. `localhost`/`127.0.0.1` 금지 |
 | `BROKER_WS_URL`, `PUBLIC_BROKER_WS_URL` | `/mqtt`로 끝나는 `ws(s)://` 주소. DMZ 프록시를 쓰면 `PUBLIC_BROKER_WS_URL`만 DMZ 주소 |
 | 호스트 포트 | Docker 기본 `80`/`443`, Podman 기본 `18080`/`18443` |
-| 관리자·DB 계정 | 관리자 이메일·비밀번호는 최초 기동 때만 적용(바꿔도 로그인 비밀번호는 그대로), 이름은 바꾸지 않습니다. DB 값은 최초 기동 뒤 바꾸면 DB 연결이 깨집니다. `DB_PASSWORD`는 `[A-Za-z0-9._~-]` 문자만 권장(URI encoding 없이 `DATABASE_URL`에 들어감) |
+| 관리자·DB 계정 | 관리자 계정은 설치 뒤 처음 접속해 만듭니다. `LUCY_ADMIN_NAME`은 바꾸지 않습니다. DB 값은 최초 기동 뒤 바꾸면 DB 연결이 깨집니다. `DB_PASSWORD`는 `[A-Za-z0-9._~-]` 문자만 권장(URI encoding 없이 `DATABASE_URL`에 들어감) |
 
 - Docker: [README.docker.md — 4. 수동 설치](README.docker.md#4-수동-설치)
 - Podman: [README.podman.md — 4. 수동 설치](README.podman.md#4-수동-설치)
@@ -119,7 +119,8 @@ TUI는 신규 설치만 지원하며 기존 설치의 업데이트·이관과 �
 - Podman: [README.podman.md — 6. 이미지 버전 업데이트](README.podman.md#6-이미지-버전-업데이트)
 
 v0.0.30 이하에서 v0.0.31 이상으로 올릴 때는 nginx·Mosquitto 이미지 경로가 바뀌므로 이 빠른 절차 대신
-각 안내서의 6.5를 따릅니다.
+각 안내서의 6.5를 따릅니다. v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때는 관리자 계정·Git 연동 관련 파일이
+바뀌므로 6.6을 따릅니다.
 
 공통 원칙:
 

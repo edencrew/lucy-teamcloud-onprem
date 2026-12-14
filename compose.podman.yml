@@ -68,7 +68,8 @@ services:
         condition: service_healthy
     environment:
       - LUCY_ADMIN_NAME=${LUCY_ADMIN_NAME}
-      - LUCY_ADMIN_PASSWORD=${LUCY_ADMIN_PASSWORD}
+      # secrets.env 에 TC_GIT_PASSWORD 가 없는 기존 설치만 쓴다(새 설치의 env 파일에는 없다)
+      - LUCY_ADMIN_PASSWORD=${LUCY_ADMIN_PASSWORD:-}
       - EXTERNAL_URL=${EXTERNAL_URL}
       - USER_UID=${HOST_UID:-1000}
       - USER_GID=${HOST_GID:-1000}
@@ -156,10 +157,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD}
       DB_DATABASE: ${AUTH_DB_NAME:-lucy_auth}
       DATABASE_URL: "postgresql://${DB_USERNAME}:${DB_PASSWORD}@db:5432/${AUTH_DB_NAME:-lucy_auth}"
-      ADMIN_EMAIL: ${LUCY_ADMIN_EMAIL}
-      ADMIN_PASSWORD: ${LUCY_ADMIN_PASSWORD}
-      ADMIN_NAME: ${LUCY_ADMIN_NAME}
-      # 자체 회원가입 open|closed (기본 open). 잘못된 값이면 auth-be 가 기동하지 않는다. 이 설정을 모르는 이전 auth-be 이미지는 무시한다.
+      # 관리자 계정은 환경변수로 만들지 않는다. 사용자가 없으면 처음 접속한 화면에서 만든다
+      # 자체 회원가입 open|closed (기본 open). 잘못된 값이면 auth-be 가 기동하지 않는다.
       SIGNUP_POLICY: ${LUCY_SIGNUP_POLICY:-open}
       JWT_EXPIRES_TIME: 60m
       OIDC_ISSUER: ${EXTERNAL_URL}/auth
@@ -220,7 +219,7 @@ services:
       GIT_HOST: http://git:18080
       GIT_USERNAME: ${LUCY_ADMIN_NAME}
       # secrets.env 에 TC_GIT_PASSWORD 가 있으면(새 설치) tc/tc-entrypoint.sh 가 그 값으로 바꾼다
-      GIT_PASSWORD: ${LUCY_ADMIN_PASSWORD}
+      GIT_PASSWORD: ${LUCY_ADMIN_PASSWORD:-}
       WEBHOOK_URL: "http://tc-be/api/webhooks/gitea"
       OIDC_CLIENT_ID: lucy-teamcloud-oidc-client-id
       BROKER_WS_URL: ${BROKER_WS_URL}

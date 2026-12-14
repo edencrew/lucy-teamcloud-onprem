@@ -150,6 +150,14 @@ GIT_ADMIN_PASSWORD="${TC_GIT_PASSWORD:-$LUCY_ADMIN_PASSWORD}"
 # 기동마다 비밀번호를 위 값으로 맞춘 뒤 $ADMIN_READY 를 남긴다. 환경변수를 바꿔도 tc-be 와 Gitea 가 어긋나지 않고,
 # healthcheck 가 이 표시를 기다리므로 tc-be 가 맞추기 전의 비밀번호로 먼저 붙지 않는다.
 (
+  # 맞출 값이 없으면(공유키 없는 기존 설치에서 env 파일의 LUCY_ADMIN_PASSWORD 를 지운 경우) 준비 표시 없이 멈춘다.
+  if [ -z "$GIT_ADMIN_PASSWORD" ]; then
+    echo "ERROR: no password for the Gitea admin user: secrets.env has no TC_GIT_PASSWORD and LUCY_ADMIN_PASSWORD is empty." >&2
+    echo "ERROR: git stays unhealthy and tc-be does not start. Installs without TC_GIT_PASSWORD use LUCY_ADMIN_PASSWORD for Git:" >&2
+    echo "ERROR: set it again in the env file (8 or more characters), recreate git (up -d --force-recreate --no-deps git), then up -d." >&2
+    exit 1
+  fi
+
   # 고정 sleep 대신 Gitea 가 실제로 응답할 때까지 대기. 첫 부팅·이미지 업데이트의 DB 마이그레이션은 오래 걸릴 수
   # 있으므로 시간 제한 없이 기다린다(포기하면 이 컨테이너가 사는 동안 healthy 가 되지 못한다). 1분마다 로그를 남긴다.
   i=0
