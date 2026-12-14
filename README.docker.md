@@ -661,7 +661,7 @@ ls -l license/license.json
 운영 인증서를 미리 넣을 때도 두 파일을 함께 `nginx/certs/`에 둡니다.
 
 실행 위치: 설치 서버, `INSTALL_ROOT`. 레지스트리에 접속 가능한 서버에서 필요한 이미지를 받고
-이 패키지가 빌드하는 이미지(nginx·Mosquitto는 최신 Alpine 보안 패치 반영, `init-secrets`)를 빌드한 뒤
+이 패키지가 빌드하는 이미지(nginx·Mosquitto·`init-secrets`, 최신 Alpine 보안 패치 반영)를 빌드한 뒤
 전체를 시작합니다.
 
 `init-secrets`는 `compose.docker.init-secrets.yml`로 분리되어 있어 신규 설치 때만 명시적으로 먼저 실행합니다. 업데이트에서는 실행하지 않습니다.
@@ -669,7 +669,8 @@ ls -l license/license.json
 ```bash
 "${TC[@]}" config --quiet &&
 "${TC[@]}" build --pull --no-cache &&
-"${TC_INIT[@]}" run --rm --build init-secrets &&
+"${TC_INIT[@]}" build --pull --no-cache init-secrets &&
+"${TC_INIT[@]}" run --rm init-secrets &&
 "${TC[@]}" up -d
 ```
 
@@ -856,7 +857,8 @@ init-secrets가 만든 인증서임을 확인해야 합니다. 중간에 실패�
   `init-secrets/Dockerfile`, `init-secrets/docker-entrypoint.sh`, `postgres/initdb/01-create-user.sh`,
   `git/app.ini`, `git/gitea-entrypoint.sh`, `auth/auth-entrypoint.sh`, `tc/tc-entrypoint.sh`,
   `broker/mosquitto.conf`, `scripts/`의 불러오기·이미지 내보내기 스크립트
-  (`image:` 태그와 함께 바뀐 `build/`의 Dockerfile은 태그 전용 변경으로 봅니다)
+  (`image:` 태그와 함께 바뀐 `build/`의 Dockerfile과, 이미지 패키지만 바꾸는 `init-secrets/Dockerfile`은
+  태그 전용 변경으로 봅니다)
 - `user.env`, 인증서, 시크릿 또는 데이터 이관 필요
 
 비교 방법은 릴리스 changelog를 우선 보고, 필요하면 이전 릴리스와 새 릴리스의 깨끗한 소스끼리

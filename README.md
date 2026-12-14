@@ -176,7 +176,7 @@ Podman 서버용:
 
 스크립트는 레지스트리 이미지를 `linux/amd64`로 내려받고 이 패키지가 빌드하는 이미지(`init-secrets`,
 nginx, Mosquitto)를 빌드한 뒤 하나의 gzip 압축 파일로 저장합니다. 결과는 `<소스 루트>/images/`에 생깁니다.
-nginx(`gw`·`studio-dl`)와 Mosquitto(`broker`)는 공식 이미지에 번들을 만드는 시점의 Alpine 보안 패치(OpenSSL 등)를
+nginx(`gw`·`studio-dl`)·Mosquitto(`broker`)·`init-secrets`는 번들을 만드는 시점의 Alpine 보안 패치(OpenSSL 등)를
 반영해 빌드합니다. 같은 릴리스라도 번들을 만든 날짜에 따라 패키지 버전이 다를 수 있으며, 새 보안 패치를
 반영하려면 번들을 다시 만듭니다.
 
