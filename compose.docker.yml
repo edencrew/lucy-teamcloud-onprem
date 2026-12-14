@@ -150,6 +150,8 @@ services:
       ADMIN_EMAIL: ${LUCY_ADMIN_EMAIL}
       ADMIN_PASSWORD: ${LUCY_ADMIN_PASSWORD}
       ADMIN_NAME: ${LUCY_ADMIN_NAME}
+      # 자체 회원가입 open|closed (기본 open). 잘못된 값이면 auth-be 가 기동하지 않는다. 이 설정을 모르는 이전 auth-be 이미지는 무시한다.
+      SIGNUP_POLICY: ${LUCY_SIGNUP_POLICY:-open}
       JWT_EXPIRES_TIME: 60m
       OIDC_ISSUER: ${EXTERNAL_URL}/auth
       # auth-be 가 자기 토큰 엔드포인트(/api/v1/oidc/token: Auth FE 콜백·refresh)를 부를 때 쓰는 내부 주소. 이유는 tc-be 의
