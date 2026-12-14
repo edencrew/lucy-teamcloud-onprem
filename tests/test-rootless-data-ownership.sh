@@ -10,7 +10,8 @@ R="$HERE/.."
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 pass() { printf 'ok   %s\n' "$*"; }
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/tc-rootless-own.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+# Release any background healthz wait first (it would outlive the work dir and poll real curl), then clean up.
+trap 'rm -f "$WORK"/*/health-down; sleep 1; rm -rf "$WORK"' EXIT
 
 # ---------- Compose policy (rendered, with a non-default invoking UID/GID) ----------
 DC=""
@@ -78,38 +79,67 @@ pass "no security weakening"
 # ---------- Gitea wrapper: real script, mocked root filesystem paths and su-exec ----------
 W="$R/git/gitea-entrypoint.sh"
 sh -n "$W" || fail "gitea wrapper syntax"
+# readiness marker (admin account + password synced in this start); outside /data, rebased per case by gw_run
+READY_PATH=/tmp/teamcloud-git-admin-ready
+grep -qx "ADMIN_READY=$READY_PATH" "$W" || fail "wrapper readiness marker path"
 gw_run() { # $1 case dir; $2 id -u value; rest: env
   local T="$1" uid="$2"; shift 2
   mkdir -p "$T/bin" "$T/data" "$T/secrets"
   printf 'GITEA__security__SECRET_KEY=x\n' > "$T/secrets/secrets.env"
+  [ -f "$T/secrets.extra" ] && cat "$T/secrets.extra" >> "$T/secrets/secrets.env"
   printf '[server]\nAPP=1\n' > "$T/app.ini.default"
   : > "$T/calls"
   [ -f "$T/s6setup" ] || [ -e "$T/no-s6setup" ] || cp "$STOCK_SETUP" "$T/s6setup"
   sed -e "s|^DATA_ROOT=/data$|DATA_ROOT=$T/data|" -e "s|^GITEA_DATA=/data/gitea$|GITEA_DATA=$T/data/gitea|" -e "s|/run/secrets/secrets.env|$T/secrets/secrets.env|" \
       -e "s|/app.ini.default|$T/app.ini.default|" -e "s|exec /usr/bin/entrypoint|exec $T/bin/entrypoint|" \
-      -e "s|^SSH_SETUP=/etc/s6/openssh/setup$|SSH_SETUP=$T/s6setup|" "$W" > "$T/w.sh"
+      -e "s|^SSH_SETUP=/etc/s6/openssh/setup$|SSH_SETUP=$T/s6setup|" -e "s|^ADMIN_READY=$READY_PATH$|ADMIN_READY=$T/ready|" "$W" > "$T/w.sh"
   grep -q "^DATA_ROOT=$T/data$" "$T/w.sh" && grep -q "GITEA_DATA=$T/data/gitea" "$T/w.sh" && grep -q "exec $T/bin/entrypoint" "$T/w.sh" \
-    && grep -q "^SSH_SETUP=$T/s6setup$" "$T/w.sh" || fail "wrapper path seam changed"
+    && grep -q "^SSH_SETUP=$T/s6setup$" "$T/w.sh" && grep -q "^ADMIN_READY=$T/ready$" "$T/w.sh" || fail "wrapper path seam changed"
   printf '#!/bin/sh\n[ "$1" = -u ] && { echo %s; exit 0; }; exec /usr/bin/id "$@"\n' "$uid" > "$T/bin/id"
   # su-exec mock records the target uid (MOCK_SU_UID) so ssh-keygen can model the real getpwuid prerequisite
   printf '#!/bin/sh\necho "su-exec $*" >> %s/calls\nMOCK_SU_UID="${1%%%%:*}"; export MOCK_SU_UID; shift; exec "$@"\n' "$T" > "$T/bin/su-exec"
   printf '#!/bin/sh\necho "chown $*" >> %s/calls\n' "$T" > "$T/bin/chown"
-  printf '#!/bin/sh\nexit 0\n' > "$T/bin/sleep"
+  printf '#!/bin/sh\nexec /bin/sleep 0.02\n' > "$T/bin/sleep"
   # The wrapper now waits for healthz before creating the administrator. Keep this an offline test.
+  # healthz: fails while $T/health-down exists (the EXIT trap removes it so no wait outlives the test). `-K -` (API auth with a curl config on stdin): ok only when the config's user equals the
+  # account's current name:password in gitea-cred. Unescapes \x like curl's quoted config values.
   cat > "$T/bin/curl" <<'EOF'
 #!/bin/sh
-echo "curl $*" >> "$(dirname "$0")/../calls"
-[ "${MOCK_HEALTH_FAIL:-0}" = 0 ]
+d="$(dirname "$0")/.."
+echo "curl $*" >> "$d/calls"
+case " $* " in
+  *" -K - "*)
+    cred="$(grep '^user = "' | head -n 1 | sed -e 's/^user = "//' -e 's/"$//' -e 's/\\\(.\)/\1/g')"
+    [ -f "$d/gitea-cred" ] && [ "$cred" = "$(cat "$d/gitea-cred")" ] ;;
+  *) [ ! -e "$d/health-down" ] ;;
+esac
 EOF
+  # gitea-cred holds the admin account's name:password (create/change-password write it, like the real DB)
   cat > "$T/bin/gitea" <<'EOF'
 #!/bin/sh
-echo "gitea $*" >> "$(dirname "$0")/../calls"
-case "$*" in
-  'admin user create '*)
-    if [ "${MOCK_CREATE_FAIL:-0}" = 1 ]; then echo 'mock admin create error' >&2; exit 1; fi ;;
-  'admin user list '*)
+d="$(dirname "$0")/.."
+echo "gitea $*" >> "$d/calls"
+cmd="$1 $2 $3"; u=""; p=""
+while [ $# -gt 0 ]; do
+  case "$1" in --username) u="$2"; shift ;; --password) p="$2"; shift ;; esac
+  shift
+done
+case "$cmd" in
+  'admin user create')
+    if [ "${MOCK_CREATE_FAIL:-0}" = 1 ]; then echo 'mock admin create error' >&2; exit 1; fi
+    printf '%s:%s\n' "$u" "$p" > "$d/gitea-cred" ;;
+  'admin user list')
     printf 'ID Username\n'
-    [ "${MOCK_ADMIN_EXISTS:-0}" = 1 ] && printf '1 %s\n' "$LUCY_ADMIN_NAME" ;;
+    [ -f "$d/gitea-cred" ] && printf '1 %s\n' "$(sed 's/:.*//' "$d/gitea-cred")"
+    [ "${MOCK_ADMIN_EXISTS:-0}" = 1 ] && printf '2 %s\n' "$LUCY_ADMIN_NAME" ;;
+  'admin user change-password')
+    if [ "${MOCK_CHPW_FAIL:-0}" = 1 ]; then echo 'mock change-password error' >&2; exit 1; fi
+    if [ -n "${MOCK_CHPW_FAIL_TIMES:-}" ]; then
+      n=$(( $(cat "$d/chpw-fails" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$d/chpw-fails"
+      [ "$n" -le "$MOCK_CHPW_FAIL_TIMES" ] && { echo 'mock transient change-password error' >&2; exit 1; }
+    fi
+    [ -f "$d/gitea-cred" ] && [ "$u" = "$(sed 's/:.*//' "$d/gitea-cred")" ] || { echo "user does not exist [name: $u]" >&2; exit 1; }
+    printf '%s:%s\n' "$u" "$p" > "$d/gitea-cred" ;;
 esac
 exit 0
 EOF
@@ -122,7 +152,11 @@ EOF
   env -i PATH="$T/bin:/usr/bin:/bin" LUCY_ADMIN_NAME=admin LUCY_ADMIN_PASSWORD=pw TC_GITEA_SSH_KEY_OWNER=data "$@" sh "$T/w.sh" > "$T/out" 2>&1
 }
 # run_setup CASE: execute the case's (possibly adapted) s6 openssh setup with bash, paths rebased into the case dir
+gw_settle() { local i; for i in $(seq 1 50); do
+  grep -qE '^(Admin password already in sync|Admin password synced|ERROR: |Admin user creation failed)' "$1/out" 2>/dev/null && return 0
+  sleep 0.2; done; return 1; }
 run_setup() {
+  gw_settle "$1" || { cat "$1/out" >&2; fail "background admin setup did not settle: $1"; }
   sed -e "s|/data/ssh|$1/data/ssh|g" -e "s|/etc/ssh|$1/etc/ssh|g" -e "s|/etc/templates|$1/etc/templates|g" "$1/s6setup" > "$1/setup.run"
   : > "$1/calls"; env -i PATH="$1/bin:/usr/bin:/bin" bash "$1/setup.run" > "$1/setup.out" 2>&1
 }
@@ -248,7 +282,9 @@ grep -q 'No user exists for uid 4242' "$WORK/probe.err" || fail "mock getpwuid m
 pass "gitea wrapper creates missing SSH host keys as data owner (0600/0644) without keygen under unresolved uid"
 
 T="$WORK/g1b"; mkdir -p "$T/data/gitea/conf"; printf 'keep\n' > "$T/data/gitea/conf/app.ini"; touch "$T/data/gitea/.admin-created"
+printf 'admin:pw\n' > "$T/gitea-cred"
 gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true || { cat "$T/out" >&2; fail "gitea wrapper restart"; }
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "restart readiness"; }
 c="$(grep -E '^(chown|su-exec)' "$T/calls" | cut -d' ' -f1-4 | tr '\n' ' ')"
 p="su-exec 4242:4343 sh -c "
 [ "$c" = "chown 4242:4343 $T/data/gitea/log chown 4242:4343 $T/data/ssh $p$p$p$p$p$p" ] || fail "restart must create only missing ssh/log/keys: $c"
@@ -282,7 +318,9 @@ pass "gitea wrapper never overwrites existing host key files"
 
 T="$WORK/g2"; mkdir -p "$T/data/gitea/conf" "$T/data/gitea/log" "$T/data/ssh"; printf 'keep\n' > "$T/data/gitea/conf/app.ini"; touch "$T/data/gitea/.admin-created"
 for t in ed25519 rsa ecdsa; do : > "$T/data/ssh/ssh_host_${t}_key"; done
+printf 'admin:pw\n' > "$T/gitea-cred"
 gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true || { cat "$T/out" >&2; fail "gitea wrapper rerun"; }
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "rerun readiness"; }
 [ "$(cat "$T/data/gitea/conf/app.ini")" = keep ] || fail "existing app.ini must be kept"
 grep -qE '^(chown|su-exec)' "$T/calls" && fail "rerun on existing data must not touch ownership: $(cat "$T/calls")"
 pass "gitea wrapper leaves existing data untouched"
@@ -375,33 +413,149 @@ grep -qx entrypoint "$T/calls" && fail "ssh-keygen error must not start gitea"
 pass "invalid policy value and ssh-keygen error fail closed"
 
 # Upstream readiness and restored-account behavior must keep the local marker ownership contract.
-T="$WORK/admin-existing"; gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_CREATE_FAIL=1 MOCK_ADMIN_EXISTS=1
+T="$WORK/admin-existing"; mkdir -p "$T"; printf 'admin:pw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_CREATE_FAIL=1 MOCK_ADMIN_EXISTS=1
 wait_marker "$T/data/gitea/.admin-created" || { cat "$T/out" >&2; fail "existing admin marker not created"; }
 grep -qx "su-exec 4242:4343 touch $T/data/gitea/.admin-created" "$T/calls" || fail "restored admin marker must be data-owned"
 grep -qx 'mock admin create error' "$T/out" || fail "admin creation stderr must be retained"
 grep -qx 'Admin user already exists' "$T/out" || fail "existing administrator must be recognized"
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "restored admin readiness"; }
 pass "restored admin account gets a data-owned marker and preserves create stderr"
 
 for scenario in unhealthy create-failed; do
   T="$WORK/admin-$scenario"
   if [ "$scenario" = unhealthy ]; then
-    gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_HEALTH_FAIL=1
-    expected='Gitea did not become healthy within 180s'
+    mkdir -p "$T"; : > "$T/health-down"
+    gw_run "$T" 0 USER_UID=4242 USER_GID=4343
+    expected='Still waiting for Gitea to respond'
   else
     gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_CREATE_FAIL=1
     expected='Admin user creation failed'
   fi
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  for i in $(seq 1 50); do
     grep -q "$expected" "$T/out" && break
     sleep 0.2
   done
   grep -q "$expected" "$T/out" || { cat "$T/out" >&2; fail "$scenario did not reach its failure branch"; }
-  [ ! -e "$T/data/gitea/.admin-created" ] || fail "$scenario must not create readiness marker"
+  [ ! -e "$T/data/gitea/.admin-created" ] || fail "$scenario must not create admin marker"
+  [ ! -e "$T/ready" ] || fail "$scenario must not create readiness marker"
   if [ "$scenario" = unhealthy ]; then
     grep -q '^gitea admin user create' "$T/calls" && fail "unhealthy Gitea must not create admin"
+    # the wait has no deadline: once Gitea answers, setup completes in the same container start
+    rm -f "$T/health-down"
+    wait_marker "$T/ready" || { cat "$T/out" >&2; fail "slow Gitea must become ready once it answers"; }
+    grep -q '^gitea admin user create' "$T/calls" || fail "slow Gitea must still get its admin"
   else
     grep -qx 'mock admin create error' "$T/out" || fail "failed create stderr must be retained"
   fi
 done
-pass "health timeout and failed admin creation leave no readiness marker"
+pass "slow Gitea is waited for without a deadline; failed admin creation leaves no readiness marker"
+
+# ---------- admin password sync: tc-be and Gitea share one value on every start ----------
+for f in compose.docker.yml compose.podman.yml; do
+  svc_block "$R/$f" git | grep -qF "test -f $READY_PATH && curl -fsS http://localhost:18080/api/healthz" \
+    || fail "$f git healthcheck must wait for $READY_PATH"
+  svc_block "$R/$f" git | grep -q 'admin-created' && fail "$f git healthcheck must not rely on the persistent account marker"
+done
+pass "git healthcheck waits for this start's password sync (docker, podman)"
+
+chpw_calls() { grep -c '^su-exec git gitea admin user change-password' "$1/calls" || true; }
+
+# new install: secrets.env carries the shared key; the account is created with it and needs no change
+T="$WORK/sync-new"; mkdir -p "$T"; printf 'TC_GIT_PASSWORD=sharedkey0123456789\n' > "$T/secrets.extra"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "new install readiness"; }
+grep -q -- "^su-exec git gitea admin user create .*--password sharedkey0123456789 " "$T/calls" || fail "create must use the shared key"
+[ "$(cat "$T/gitea-cred")" = admin:sharedkey0123456789 ] || fail "account password must be the shared key"
+[ "$(chpw_calls "$T")" = 0 ] || fail "in-sync account must not run change-password"
+grep -qx 'Admin password already in sync' "$T/out" || fail "in-sync message"
+pass "new install: admin created with the shared key, no change-password needed"
+
+# existing install (no shared key) whose env password changed: Gitea follows LUCY_ADMIN_PASSWORD
+T="$WORK/sync-legacy"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:oldpw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "legacy readiness"; }
+grep -q '^su-exec git gitea admin user create' "$T/calls" && fail "existing account must not be recreated"
+grep -qx "su-exec git gitea admin user change-password --config $T/data/gitea/conf/app.ini --username admin --password pw --must-change-password=false" "$T/calls" \
+  || fail "change-password call: $(grep change-password "$T/calls")"
+[ "$(cat "$T/gitea-cred")" = admin:pw ] || fail "account password must follow LUCY_ADMIN_PASSWORD"
+grep -qx 'Admin password synced' "$T/out" || fail "synced message"
+pass "existing install: changed LUCY_ADMIN_PASSWORD is synced to Gitea before ready"
+
+# the shared key wins over LUCY_ADMIN_PASSWORD (same rule as tc/tc-entrypoint.sh)
+T="$WORK/sync-key-wins"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:pw\n' > "$T/gitea-cred"
+printf 'TC_GIT_PASSWORD=sharedkey0123456789\n' > "$T/secrets.extra"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "key-wins readiness"; }
+[ "$(cat "$T/gitea-cred")" = admin:sharedkey0123456789 ] || fail "shared key must take precedence"
+pass "shared key takes precedence over LUCY_ADMIN_PASSWORD"
+
+# already in sync: no change-password (the password stays off the command line), no data touched
+T="$WORK/sync-same"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:pw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "in-sync readiness"; }
+grep -q '^su-exec git' "$T/calls" && fail "in-sync restart must not run gitea CLI: $(cat "$T/calls")"
+grep -q "^curl -K - .* http://localhost:18080/api/v1/user$" "$T/calls" || fail "auth check must read credentials from stdin"
+pass "in-sync restart: verified via API auth only"
+
+# credentials never reach curl's command line, even with config-file special characters
+PW='a"b\c d$e'"'"'f:g'
+T="$WORK/sync-special"; mkdir -p "$T"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 "LUCY_ADMIN_PASSWORD=$PW"
+wait_marker "$T/ready" || { cat "$T/out" "$T/calls" >&2; fail "special password readiness"; }
+[ "$(cat "$T/gitea-cred")" = "admin:$PW" ] || fail "special password create"
+[ "$(chpw_calls "$T")" = 0 ] || fail "special password must authenticate through the quoted curl config"
+grep '^curl' "$T/calls" | grep -qF "$PW" && fail "curl argv must not carry the password"
+pass "API auth check quotes \\ and \" and keeps credentials off argv"
+
+# sync failure fails closed with an actionable log and no password in it
+T="$WORK/sync-fail"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:oldpw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_CHPW_FAIL=1 LUCY_ADMIN_PASSWORD=secretpw99
+for i in $(seq 1 20); do grep -q 'ERROR: the account exists' "$T/out" && break; sleep 0.2; done
+grep -q 'ERROR: the account exists' "$T/out" || { cat "$T/out" >&2; fail "sync failure message"; }
+[ "$(chpw_calls "$T")" = 3 ] || fail "change-password must be retried 3 times: $(chpw_calls "$T")"
+[ ! -e "$T/ready" ] || fail "sync failure must not create readiness marker"
+grep -q secretpw99 "$T/out" && fail "log must not contain the password"
+pass "change-password failure keeps git unhealthy (3 attempts, no password in log)"
+
+# one transient change-password failure is retried and still ends ready
+T="$WORK/sync-retry"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:oldpw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_CHPW_FAIL_TIMES=1
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "transient change-password failure must recover"; }
+[ "$(chpw_calls "$T")" = 2 ] || fail "transient failure: expected 2 change-password calls, got $(chpw_calls "$T")"
+grep -qx 'mock transient change-password error' "$T/out" || fail "transient error must be logged"
+grep -q '^ERROR' "$T/out" && fail "recovered sync must not log ERROR"
+[ "$(cat "$T/gitea-cred")" = admin:pw ] || fail "transient failure: password must be synced"
+pass "transient change-password failure is retried"
+
+# admin list unavailable: no misleading rename hint
+T="$WORK/sync-nolist"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 MOCK_CHPW_FAIL=1
+gw_settle "$T" || { cat "$T/out" >&2; fail "nolist settle"; }
+for i in $(seq 1 20); do grep -q 'could not list Gitea admin users' "$T/out" && break; sleep 0.2; done
+grep -q 'could not list Gitea admin users' "$T/out" || { cat "$T/out" >&2; fail "empty admin list message"; }
+grep -q 'LUCY_ADMIN_NAME must keep' "$T/out" && fail "empty admin list must not blame LUCY_ADMIN_NAME"
+pass "empty admin list gets a database hint, not a rename hint"
+
+# admin name changed after install: log names the existing admins and the fix
+T="$WORK/sync-renamed"; mkdir -p "$T/data/gitea"; touch "$T/data/gitea/.admin-created"; printf 'admin:pw\n' > "$T/gitea-cred"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 LUCY_ADMIN_NAME=renamed
+for i in $(seq 1 20); do grep -q 'must keep its install-time value' "$T/out" && break; sleep 0.2; done
+grep -qx "ERROR: Gitea has no admin user 'renamed' (admin users: admin)." "$T/out" || { cat "$T/out" >&2; fail "renamed admin message"; }
+grep -q 'LUCY_ADMIN_NAME must keep its install-time value' "$T/out" || fail "renamed admin fix hint"
+[ ! -e "$T/ready" ] || fail "renamed admin must not create readiness marker"
+pass "renamed LUCY_ADMIN_NAME keeps git unhealthy with a fix hint"
+
+# a readiness marker left by a previous start (container restart keeps /tmp) is removed before anything else
+T="$WORK/sync-stale"; mkdir -p "$T"; : > "$T/ready"; : > "$T/health-down"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343
+[ ! -e "$T/ready" ] || fail "stale readiness marker must be removed at start"
+for i in $(seq 1 50); do grep -q 'Still waiting for Gitea' "$T/out" && break; sleep 0.2; done
+grep -q 'Still waiting for Gitea' "$T/out" || fail "slow Gitea wait message"
+[ ! -e "$T/ready" ] || fail "unhealthy start must not recreate readiness marker"
+rm -f "$T/health-down"; wait_marker "$T/ready" || fail "stale case must become ready once Gitea answers"
+T="$WORK/sync-stale-bad"; mkdir -p "$T"; : > "$T/ready"
+gw_run "$T" 0 USER_UID=abc USER_GID=1 && fail "invalid ids must fail"
+[ ! -e "$T/ready" ] || fail "early wrapper failure must leave no readiness marker"
+pass "stale readiness marker is cleared at every start"
 echo "all rootless data ownership tests passed"

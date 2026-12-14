@@ -561,8 +561,8 @@ vi user.env
 | `EXTERNAL_URL` | 사용자가 접속하는 `http(s)://host[:port]`. `localhost`/`127.0.0.1` 금지. 기본 포트(80/443)가 아니면 포트를 포함 |
 | `BROKER_WS_URL` | TC 본체 게이트웨이의 `/mqtt`. `https`면 `wss://`, `http`면 `ws://` |
 | `PUBLIC_BROKER_WS_URL` | 외부 클라이언트가 붙는 `/mqtt`. DMZ 프록시가 없으면 `BROKER_WS_URL`과 같은 값 |
-| `LUCY_ADMIN_EMAIL`, `LUCY_ADMIN_PASSWORD` | 관리자 계정. 최초 기동 때만 적용 |
-| `LUCY_ADMIN_NAME` | `admin` 그대로 둡니다 |
+| `LUCY_ADMIN_EMAIL`, `LUCY_ADMIN_PASSWORD` | 관리자 계정. 비밀번호는 8자 이상. 최초 기동 때만 적용 |
+| `LUCY_ADMIN_NAME` | `admin` 그대로 둡니다. 설치 뒤 바꾸면 서비스가 기동하지 않습니다 |
 | `DB_ROOT_PASSWORD`, `DB_USERNAME`, `DB_PASSWORD` | DB 계정. 최초 기동 때만 적용 |
 | `TC_DB_NAME`, `AUTH_DB_NAME`, `GITEA_DB_NAME` | 서로 다른 신규 설치 DB 이름. 최초 기동 뒤 변경하지 않음 |
 | `TC_HTTP_PORT`, `TC_HTTPS_PORT` | 서로 다른 호스트 포트. URL도 함께 맞춤 |
@@ -576,10 +576,11 @@ vi user.env
   감싸도 URI encoding이 되지 않으므로 `[A-Za-z0-9._~-]` 문자만 쓰세요.
 - `HOST_UID`/`HOST_GID`는 Gitea 프로세스의 UID/GID만 정합니다. 다른 서비스의 파일 권한,
   SELinux, 마운트된 디스크의 접근 문제를 해결하지 않습니다.
-- 관리자·DB 값은 최초 기동 뒤 `user.env`에서 바꿔도 기존 DB와 계정에 반영되지 않고 로그인이나
-  DB 연결이 실패할 수 있습니다. `user.env`만 고치는 것은 비밀번호 변경이 아닙니다. 바꿔야 하면 해당
-  서비스가 지원하는 방법으로 서버 관리자 승인 아래 진행하고, 일상적인 계정 변경을 위해 데이터를
-  지우거나 재설치하지 않습니다.
+- 관리자 이메일·비밀번호는 최초 기동 때 계정을 만들 때만 씁니다. 그 뒤 `user.env`에서
+  `LUCY_ADMIN_PASSWORD`를 바꿔도 로그인 비밀번호는 바뀌지 않습니다. Git 연동에는 영향이 없습니다.
+- DB 값은 최초 기동 뒤 `user.env`에서 바꿔도 기존 DB에 반영되지 않고 DB 연결이 실패합니다. 바꿔야
+  하면 해당 서비스가 지원하는 방법으로 서버 관리자 승인 아래 진행하고, 일상적인 계정 변경을 위해
+  데이터를 지우거나 재설치하지 않습니다.
 
 ### 4.3 호스트 포트와 URL
 
@@ -1130,9 +1131,15 @@ SELinux Enforcing 서버라면 label 변경은 서버 관리자 승인 범위입
 grep -E 'force-pushed|Failed to seed' "$INSTALL_ROOT/tc/logs/tc-be.log"
 ```
 
-참고: 현재 패키지는 `git` 서비스 healthcheck 가 관리자 계정 마커(`git/data/gitea/.admin-created`)까지 확인하므로,
-계정 생성이 실패하면 tc-be 가 기동하지 않고 `dependency failed to start` 로 드러난다. `git` 컨테이너 로그에서
-원인(비밀번호 정책, DB 연결 등)을 확인하고 `"${TC[@]}" up -d --pull never --no-build` 를 다시 실행하면 된다.
+참고: 현재 패키지는 `git` 서비스 healthcheck 가 Gitea 관리자 계정과 비밀번호 준비까지 확인하므로, 이 단계가
+실패하면 tc-be 가 기동하지 않고 `dependency failed to start` 로 드러난다. `git` 컨테이너 로그의 `ERROR:` 줄에서
+원인과 조치(예: `LUCY_ADMIN_NAME` 을 설치 때 값으로 되돌림)를 확인해 고친 뒤 아래를 실행한다. TUI 설치는 3절의 생성
+`compose.installer.json` 호출 형식을 대신 쓴다.
+
+```bash
+"${TC[@]}" up -d --pull never --no-build --force-recreate --no-deps git
+"${TC[@]}" up -d --pull never --no-build
+```
 
 ### NAT 뒤에서 `EXTERNAL_URL` 이 공인 IP 일 때 로그인이 500 으로 실패할 때 (NAT 헤어핀)
 
