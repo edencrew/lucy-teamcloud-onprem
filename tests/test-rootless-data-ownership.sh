@@ -143,7 +143,7 @@ case "$cmd" in
 esac
 exit 0
 EOF
-  printf '#!/bin/sh\necho entrypoint >> %s/calls\n' "$T" > "$T/bin/entrypoint"
+  printf '#!/bin/sh\necho entrypoint >> %s/calls\nenv | grep "^GITEA__" | sort > %s/gitea-env\n' "$T" "$T" > "$T/bin/entrypoint"
   # ssh-keygen mock: records argv, writes key pair at -f (0600 private like real ssh-keygen); KEYGEN_FAIL=1 fails.
   # Like the real image before stock entrypoint remaps git: only uid 0 (root) and 1000 (git) resolve via getpwuid.
   printf '#!/bin/sh\necho "ssh-keygen $*" >> %s/calls\ncase "${MOCK_SU_UID:-0}" in 0|1000) ;; *) echo "No user exists for uid $MOCK_SU_UID" >&2; exit 255 ;; esac\n[ -n "$KEYGEN_FAIL" ] && exit 1\nwhile [ $# -gt 0 ]; do [ "$1" = -f ] && f="$2"; shift; done\numask 077; echo "priv $f $$" > "$f"; umask 022; echo "pub $f $$" > "$f.pub"\n' "$T" > "$T/bin/ssh-keygen"
@@ -165,8 +165,13 @@ grep -q 'TC_GITEA_SSH_KEY_OWNER=data' "$R/compose.podman.yml" || fail "podman gi
 grep -q 'TC_GITEA_SSH_KEY_OWNER' "$R/compose.docker.yml" && fail "docker git must keep stock SSH host key policy"
 pass "SSH host key owner opt-in is Podman-only"
 
-# Exact /etc/s6/openssh/setup of docker.gitea.com/gitea:1.25.3 (extracted read-only from the fixed image on the VM).
-# Its unconditional trailing `chown root:root /data/ssh/*` is the contract the wrapper must adapt or refuse.
+# Exact /etc/s6/openssh/setup of docker.gitea.com/gitea:1.25.3 (extracted read-only from the fixed image on the VM;
+# byte-identical in 28.4.0). Its unconditional trailing `chown root:root /data/ssh/*` is the contract the wrapper must
+# adapt or refuse. A new Gitea image must be re-checked against it before it is added here.
+case "$(sed -n 's/^FROM docker.gitea.com\/gitea://p' "$R/build/gitea/Dockerfile")" in
+  28.4.0) ;;
+  *) fail "build/gitea/Dockerfile: Gitea image not checked against the pinned openssh setup" ;;
+esac
 STOCK_SETUP="$WORK/stock-openssh-setup"
 cat > "$STOCK_SETUP" <<'EOF'
 #!/bin/bash
@@ -324,6 +329,69 @@ wait_marker "$T/ready" || { cat "$T/out" >&2; fail "rerun readiness"; }
 [ "$(cat "$T/data/gitea/conf/app.ini")" = keep ] || fail "existing app.ini must be kept"
 grep -qE '^(chown|su-exec)' "$T/calls" && fail "rerun on existing data must not touch ownership: $(cat "$T/calls")"
 pass "gitea wrapper leaves existing data untouched"
+
+# Gitea 28 uses [webhook] ALLOWED_HOST_LIST over [security] when it is present, and 28 cannot allow internal hosts by
+# name (tc-be), so the line is removed whatever its value, as the data owner. If that fails git must not start.
+w28_case() { # $1 case dir; $2 app.ini content
+  T="$1"; mkdir -p "$T/data/gitea/conf" "$T/data/gitea/log" "$T/data/ssh"; touch "$T/data/gitea/.admin-created"
+  for t in ed25519 rsa ecdsa; do : > "$T/data/ssh/ssh_host_${t}_key"; done
+  printf 'admin:pw\n' > "$T/gitea-cred"; printf '%b' "$2" > "$T/data/gitea/conf/app.ini"
+}
+w28_case "$WORK/g2w" '[server]\nA = 1\n\n[webhook]\nALLOWED_HOST_LIST = tc-be\n\n[oauth2]\nALLOWED_HOST_LIST = tc-be\n'
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true || { cat "$T/out" >&2; fail "webhook key cleanup run"; }
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "webhook key cleanup readiness"; }
+[ "$(cat "$T/data/gitea/conf/app.ini")" = "$(printf '[server]\nA = 1\n\n[webhook]\n\n[oauth2]\nALLOWED_HOST_LIST = tc-be\n')" ] \
+  || fail "only [webhook] ALLOWED_HOST_LIST must be removed: $(cat "$T/data/gitea/conf/app.ini")"
+grep -q "^su-exec 4242:4343 sh -c " "$T/calls" || fail "app.ini must be rewritten as the data owner"
+grep -qx 'app.ini: removed \[webhook\] ALLOWED_HOST_LIST = tc-be (webhooks use \[security\] ALLOWED_HOST_LIST = private)' "$T/out" \
+  || fail "cleanup message: $(grep app.ini: "$T/out")"
+[ ! -e "$T/data/gitea/conf/app.ini.new" ] || fail "no temporary app.ini may be left"
+w28_case "$WORK/g2w-custom" '[webhook]\n  ALLOWED_HOST_LIST = tc-be,10.0.0.5\n'
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true || { cat "$T/out" >&2; fail "custom webhook key run"; }
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "custom webhook key readiness"; }
+[ "$(cat "$T/data/gitea/conf/app.ini")" = '[webhook]' ] || fail "an operator-set [webhook] value must also go: $(cat "$T/data/gitea/conf/app.ini")"
+grep -q 'removed \[webhook\] ALLOWED_HOST_LIST = tc-be,10.0.0.5 ' "$T/out" || fail "the removed value must be logged"
+w28_case "$WORK/g2w-fail" '[webhook]\nALLOWED_HOST_LIST = tc-be\n'
+chmod 555 "$T/data/gitea/conf"
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true && { chmod 755 "$T/data/gitea/conf"; fail "unremovable [webhook] ALLOWED_HOST_LIST must stop the start"; }
+chmod 755 "$T/data/gitea/conf"
+grep -q '^ERROR: could not remove \[webhook\] ALLOWED_HOST_LIST' "$T/out" || { cat "$T/out" >&2; fail "cleanup failure message"; }
+grep -qx entrypoint "$T/calls" && fail "cleanup failure must not start gitea"
+[ ! -e "$T/ready" ] && [ ! -e "$T/data/gitea/conf/app.ini.new" ] || fail "cleanup failure: no readiness marker, no temporary file"
+[ "$(cat "$T/data/gitea/conf/app.ini")" = "$(printf '[webhook]\nALLOWED_HOST_LIST = tc-be\n')" ] || fail "cleanup failure must leave app.ini as it was"
+# the lines Gitea's ini parser reads as [webhook] ALLOWED_HOST_LIST (CRLF, indentation, ':' and quoted keys, a comment
+# after the section header, several [webhook] sections) are found and dropped; other sections and other case stay
+eval "$(sed -n "/^WEBHOOK_ALLOW_AWK='/,/^END .*'\$/p" "$W")"
+[ -n "${WEBHOOK_ALLOW_AWK:-}" ] || fail "WEBHOOK_ALLOW_AWK seam changed"
+w28_awk() { # $1 app.ini (printf %b); $2 expected after drop (printf %b), or - when nothing may match
+  printf '%b' "$1" > "$WORK/w28.ini"
+  if [ "$2" = - ]; then
+    awk -v mode=find "$WEBHOOK_ALLOW_AWK" "$WORK/w28.ini" >/dev/null && fail "must not match: $1"
+    return 0
+  fi
+  [ "$(awk -v mode=find "$WEBHOOK_ALLOW_AWK" "$WORK/w28.ini")" = tc-be ] || fail "value not found: $1"
+  awk -v mode=drop "$WEBHOOK_ALLOW_AWK" "$WORK/w28.ini" > "$WORK/w28.out"; printf '%b' "$2" > "$WORK/w28.want"
+  cmp -s "$WORK/w28.out" "$WORK/w28.want" || fail "drop result for: $1 -> $(od -c "$WORK/w28.out" | head -3)"
+}
+w28_awk '[webhook]\r\nALLOWED_HOST_LIST = tc-be\r\n[security]\r\nX = 1\r\n' '[webhook]\r\n[security]\r\nX = 1\r\n'
+w28_awk '  [webhook]\n  ALLOWED_HOST_LIST = tc-be\n  [security]\n  ALLOWED_HOST_LIST = private\n' '  [webhook]\n  [security]\n  ALLOWED_HOST_LIST = private\n'
+w28_awk '[webhook] ; note\nALLOWED_HOST_LIST: tc-be\n' '[webhook] ; note\n'
+w28_awk '[webhook]   \n"ALLOWED_HOST_LIST" = tc-be\n' '[webhook]   \n'
+w28_awk '[webhook]\n`ALLOWED_HOST_LIST`=tc-be\n[webhook]\nALLOWED_HOST_LIST = x\n' '[webhook]\n[webhook]\n'
+w28_awk '[WEBHOOK]\nALLOWED_HOST_LIST = tc-be\n' -
+w28_awk '[security]\nALLOWED_HOST_LIST = tc-be\n; [webhook]\n' -
+w28_awk '[webhook]\n; ALLOWED_HOST_LIST = tc-be\nALLOWED_HOST_LISTX = 1\n' -
+pass "[webhook] ALLOWED_HOST_LIST is matched like Gitea's ini parser"
+# defaults reach Gitea (the mock entrypoint records GITEA__* it was started with) and can be overridden from compose
+T="$WORK/g2w"; for kv in GITEA__server__PUBLIC_URL_DETECTION=legacy GITEA__security__EGRESS_MODE=strict GITEA__security__ALLOWED_HOST_LIST=private; do
+  grep -qx "$kv" "$T/gitea-env" || fail "gitea must start with $kv: $(cat "$T/gitea-env")"
+done
+w28_case "$WORK/g2w-override" '[server]\n'
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true GITEA__security__ALLOWED_HOST_LIST=10.20.0.0/16 || { cat "$T/out" >&2; fail "override run"; }
+wait_marker "$T/ready" || { cat "$T/out" >&2; fail "override readiness"; }
+grep -qx 'GITEA__security__ALLOWED_HOST_LIST=10.20.0.0/16' "$T/gitea-env" || fail "compose value must win over the default"
+grep -qx 'GITEA__security__EGRESS_MODE=strict' "$T/gitea-env" || fail "other defaults stay"
+pass "Gitea 28 settings: [webhook] allow list removed (fail closed), [security] defaults overridable"
 
 T="$WORK/g3"; gw_run "$T" 0 || { cat "$T/out" >&2; fail "gitea wrapper default ids"; }
 grep -qx "su-exec 1000:1000 tee $T/data/gitea/conf/app.ini" "$T/calls" || fail "default USER_UID/GID 1000 (Docker default)"

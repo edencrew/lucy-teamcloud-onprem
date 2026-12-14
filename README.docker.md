@@ -661,7 +661,7 @@ ls -l license/license.json
 운영 인증서를 미리 넣을 때도 두 파일을 함께 `nginx/certs/`에 둡니다.
 
 실행 위치: 설치 서버, `INSTALL_ROOT`. 레지스트리에 접속 가능한 서버에서 필요한 이미지를 받고
-이 패키지가 빌드하는 이미지(nginx·Mosquitto·`init-secrets`, 최신 Alpine 보안 패치 반영)를 빌드한 뒤
+이 패키지가 빌드하는 이미지(nginx·Mosquitto·Gitea·`init-secrets`, 최신 Alpine 보안 패치 반영)를 빌드한 뒤
 전체를 시작합니다.
 
 `init-secrets`는 `compose.docker.init-secrets.yml`로 분리되어 있어 신규 설치 때만 명시적으로 먼저 실행합니다. 업데이트에서는 실행하지 않습니다.
@@ -898,7 +898,7 @@ cp -R "$NEW_SRC/build" "$INSTALL_ROOT/"
 
 `cp`는 새 릴리스의 빌드 파일(`build/`)을 설치 루트에 놓습니다. `config --quiet`는 수정한 파일 문법을
 확인합니다(출력 없음이 정상). `pull --ignore-buildable`은 레지스트리의 상시 서비스 이미지를 받고,
-`build`는 nginx·Mosquitto 이미지를 최신 Alpine 보안 패치로 다시 만듭니다. `up`은 이미지가 바뀐 서비스만
+`build`는 nginx·Mosquitto·Gitea 이미지를 최신 Alpine 보안 패치로 다시 만듭니다. `up`은 이미지가 바뀐 서비스만
 다시 만듭니다.
 
 ### 6.3 폐쇄망 서버
@@ -973,7 +973,7 @@ v0.0.31부터 `gw`·`studio-dl`(nginx 1.26 → 1.30.9)과 `broker`(Mosquitto 2.0
 "${TC[@]}" exec gw nginx -v
 ```
 
-### 6.6 v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때 (관리자 계정·Git 연동)
+### 6.6 v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때 (관리자 계정·Git 연동·Gitea 28)
 
 v0.0.33부터 바뀌는 점:
 
@@ -981,7 +981,9 @@ v0.0.33부터 바뀌는 점:
   있으므로 그대로 로그인합니다.
 - `git`이 기동할 때마다 Gitea 관리자 비밀번호를 `tc-be`와 같은 값으로 맞춥니다. 맞추지 못하면 `git`이
   healthy가 되지 않아 `tc-be`도 기동하지 않고, `git` 로그의 `ERROR:` 줄에 원인과 조치가 남습니다.
-- `auth-be`는 새 버전으로 처음 기동할 때 DB를 자동으로 바꿉니다. 바뀐 DB로는 이전 버전을 쓸 수 없습니다.
+- Git 서버(Gitea)가 1.25.3에서 28.4.0으로 올라갑니다(보안 갱신). nginx·Mosquitto처럼 이 패키지가 Alpine 보안 패치를
+  반영해 빌드하는 이미지로 바뀝니다. Gitea와 `auth-be`는 새 버전으로 처음 기동할 때
+  DB를 자동으로 바꾸며, 바뀐 DB로는 이전 버전을 쓸 수 없습니다. 되돌리려면 1단계 백업으로 복원합니다.
 
 Compose 외 운영 파일도 바뀌므로 6.1의 태그 전용 절차 대신 아래를 따릅니다. v0.0.30 이하는 6.5의
 nginx·Mosquitto 변경도 함께 들어오므로 6.5의 설명을 먼저 읽습니다(6.5의 Compose 수정은 아래 3단계가
@@ -993,10 +995,12 @@ nginx·Mosquitto 변경도 함께 들어오므로 6.5의 설명을 먼저 읽습
      Gitea 관리자 비밀번호를 맞춥니다(로그인 비밀번호와는 무관). 비우면 `git`이 기동하지 않고, 바꾸면
      다음 `up` 때 몇 초 동안 Git 기능이 실패할 수 있습니다. `LUCY_ADMIN_EMAIL`은 더 이상 쓰지 않습니다.
    - `LUCY_ADMIN_NAME`을 설치 뒤 바꾼 적이 있으면 설치 때 값으로 되돌립니다.
+   - Gitea 설정 파일(`git/data/gitea/conf/app.ini`)의 `[webhook] ALLOWED_HOST_LIST`는 새 버전이 기동할 때
+     지워집니다(Gitea 28에서는 웹훅을 막습니다). 이 값을 바꿔 쓰고 있었다면 올리기 전에 문의합니다.
    - override 파일 등에서 `tc-be`의 `GIT_PASSWORD`를 따로 정했다면 그 설정을 지웁니다.
    - 설치 루트의 `compose.docker.yml`을 6.5 외에 직접 고친 적이 있으면 멈추고 문의합니다(사용자 지정은
      `user.env`·`customer.override.yml`에 둡니다).
-3. 새 릴리스 소스를 `NEW_SRC`로 지정하고 아래 세 파일을 함께 바꿉니다. 하나만 바꾸면 `git`이 healthy가
+3. 새 릴리스 소스를 `NEW_SRC`로 지정하고 아래 네 파일을 함께 바꿉니다. 하나만 바꾸면 `git`이 healthy가
    되지 않거나 `tc-be`가 Gitea 인증에 실패합니다. 이전 파일은 새 백업 디렉터리에 복사해 둡니다.
 
 ```bash
@@ -1004,14 +1008,16 @@ NEW_SRC="/opt/src/lucy-teamcloud-onprem-<새버전>"   # 실제 경로로 바꾸
 cd "$INSTALL_ROOT" &&
 FILE_BACKUP="$HOME/teamcloud-files-backup-$(date +%Y%m%d-%H%M%S)" &&
 mkdir "$FILE_BACKUP" &&
-cp -p compose.docker.yml git/gitea-entrypoint.sh tc/tc-entrypoint.sh "$FILE_BACKUP/" &&
+cp -p compose.docker.yml git/gitea-entrypoint.sh git/app.ini tc/tc-entrypoint.sh "$FILE_BACKUP/" &&
 cp "$NEW_SRC/compose.docker.yml" compose.docker.yml &&
 cp "$NEW_SRC/git/gitea-entrypoint.sh" git/gitea-entrypoint.sh &&
+cp "$NEW_SRC/git/app.ini" git/app.ini &&
 cp "$NEW_SRC/tc/tc-entrypoint.sh" tc/tc-entrypoint.sh
 ```
 
 4. 온라인 서버는 6.2, 폐쇄망 서버는 새 릴리스로 만든 번들로 6.3을 실행합니다. `init-secrets`는 다시
-   실행하지 않습니다.
+   실행하지 않습니다. Gitea의 첫 기동은 DB 변환 때문에 오래 걸릴 수 있습니다. `up`이 `git` unhealthy로
+   실패하면 `git` 로그로 진행을 확인하고, `git`이 healthy가 된 뒤 같은 `up` 명령을 다시 실행합니다.
 5. 6.4로 확인합니다. `git`이 healthy가 되지 않으면 `"${TC[@]}" logs --tail=50 git`의 `ERROR:` 줄대로
    고친 뒤 `git`을 다시 만들고 전체를 올립니다.
 

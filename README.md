@@ -119,8 +119,8 @@ TUI는 신규 설치만 지원하며 기존 설치의 업데이트·이관과 �
 - Podman: [README.podman.md — 6. 이미지 버전 업데이트](README.podman.md#6-이미지-버전-업데이트)
 
 v0.0.30 이하에서 v0.0.31 이상으로 올릴 때는 nginx·Mosquitto 이미지 경로가 바뀌므로 이 빠른 절차 대신
-각 안내서의 6.5를 따릅니다. v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때는 관리자 계정·Git 연동 관련 파일이
-바뀌므로 6.6을 따릅니다.
+각 안내서의 6.5를 따릅니다. v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때는 관리자 계정·Git 연동 관련 파일과
+Gitea 버전이 바뀌므로 6.6을 따릅니다.
 
 공통 원칙:
 
@@ -175,8 +175,8 @@ Podman 서버용:
 ```
 
 스크립트는 레지스트리 이미지를 `linux/amd64`로 내려받고 이 패키지가 빌드하는 이미지(`init-secrets`,
-nginx, Mosquitto)를 빌드한 뒤 하나의 gzip 압축 파일로 저장합니다. 결과는 `<소스 루트>/images/`에 생깁니다.
-nginx(`gw`·`studio-dl`)·Mosquitto(`broker`)·`init-secrets`는 번들을 만드는 시점의 Alpine 보안 패치(OpenSSL 등)를
+nginx, Mosquitto, Gitea)를 빌드한 뒤 하나의 gzip 압축 파일로 저장합니다. 결과는 `<소스 루트>/images/`에 생깁니다.
+nginx(`gw`·`studio-dl`)·Mosquitto(`broker`)·Gitea(`git`)·`init-secrets`는 번들을 만드는 시점의 Alpine 보안 패치(OpenSSL 등)를
 반영해 빌드합니다. 같은 릴리스라도 번들을 만든 날짜에 따라 패키지 버전이 다를 수 있으며, 새 보안 패치를
 반영하려면 번들을 다시 만듭니다.
 

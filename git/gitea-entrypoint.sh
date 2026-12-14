@@ -19,6 +19,14 @@ set +a
 # (v0.0.16~v0.0.25 패키지 결함 — Tutorial 01 이 빈 리포로 남았다). app.ini 의 HTTP_PORT(18080) 를 반드시 포함한다.
 export GITEA__server__DOMAIN=git
 export GITEA__server__ROOT_URL="http://git:18080/"
+# 아래 세 값은 비어 있을 때의 기본값이다(compose environment 로 바꿀 수 있다). 기존 설치의 app.ini 에도 적용된다.
+# Gitea 1.26 부터 기본값이 auto(요청의 Host 헤더로 주소를 만든다)로 바뀌었다. 이전과 같이 ROOT_URL 기준으로 둔다.
+: "${GITEA__server__PUBLIC_URL_DETECTION:=legacy}"
+# 웹훅 대상(tc-be)은 내부망 주소라 Gitea 28 에서는 호스트 이름이 아니라 주소 범위로 허용해야 한다. 사설 대역 전체(private,
+# 포트를 적지 않으면 80·443)를 허용하고, strict 로 그 밖(외부 주소)은 막는다. 1.25 의 "tc-be 만"보다 넓다.
+: "${GITEA__security__EGRESS_MODE:=strict}"
+: "${GITEA__security__ALLOWED_HOST_LIST:=private}"
+export GITEA__server__PUBLIC_URL_DETECTION GITEA__security__EGRESS_MODE GITEA__security__ALLOWED_HOST_LIST
 
 GITEA_HEALTHZ_URL="http://localhost:18080/api/healthz"
 GITEA_API_USER_URL="http://localhost:18080/api/v1/user"
@@ -122,6 +130,35 @@ if [ ! -f "$GITEA_DATA/conf/app.ini" ]; then
   # 원본은 root 가 읽고, 대상 파일은 데이터 소유자가 생성한다.
   as_data tee "$GITEA_DATA/conf/app.ini" < /app.ini.default > /dev/null || { echo "app.ini init failed" >&2; exit 1; }
   echo "app.ini initialized from default"
+fi
+
+# Gitea 28 은 [webhook] ALLOWED_HOST_LIST 가 있으면 [security] 대신 그 값을 쓴다. 이전 패키지의 값(tc-be)처럼 내부망 호스트를
+# 이름으로 적은 목록은 28 에서 허용되지 않아 tc-be 로 가는 웹훅이 모두 막히므로, 값과 상관없이 그 줄을 지운다
+# (허용 목록은 위 GITEA__security__ALLOWED_HOST_LIST). 지우지 못하면 웹훅이 조용히 끊기므로 기동하지 않는다.
+# 줄 찾기는 Gitea 의 ini 해석과 같게 한다: CRLF·앞 공백 무시, 섹션 이름은 [ 와 마지막 ] 사이, 구분자 = 또는 :, 따옴표 키.
+# mode=find 는 첫 값을 출력(없으면 종료 1), mode=drop 은 그 줄들을 뺀 내용을 출력한다.
+WEBHOOK_ALLOW_AWK='
+{ t = $0; sub(/\r$/, "", t); sub(/^[ \t]+/, "", t) }
+substr(t, 1, 1) == "[" { s = t; sub(/\][^]]*$/, "", s); s = substr(s, 2) }
+s == "webhook" && t ~ /^["`]?ALLOWED_HOST_LIST["`]?[ \t]*[=:]/ {
+  if (mode == "find") { v = t; sub(/^[^=:]*[=:][ \t]*/, "", v); print v; found = 1; exit }
+  next
+}
+mode == "drop" { print }
+END { if (mode == "find") exit !found }'
+if old=$(awk -v mode=find "$WEBHOOK_ALLOW_AWK" "$GITEA_DATA/conf/app.ini"); then
+  # 데이터 소유자가 새 파일(0600)을 끝까지 써서(쓰기 오류는 cat 과 pipefail 로 잡는다) 비어 있지 않을 때만 바꾼다.
+  # 실패하면 임시 파일을 남기지 않는다.
+  if as_data sh -c '
+    set -o pipefail; umask 077
+    awk -v mode=drop "$2" "$1" | cat > "$1.new" && [ -s "$1.new" ] && mv "$1.new" "$1" && exit 0
+    rm -f "$1.new"; exit 1' sh "$GITEA_DATA/conf/app.ini" "$WEBHOOK_ALLOW_AWK"; then
+    echo "app.ini: removed [webhook] ALLOWED_HOST_LIST = $old (webhooks use [security] ALLOWED_HOST_LIST = $GITEA__security__ALLOWED_HOST_LIST)"
+  else
+    echo "ERROR: could not remove [webhook] ALLOWED_HOST_LIST from $GITEA_DATA/conf/app.ini as the Gitea data owner ($DATA_UID:$DATA_GID); with it, webhooks to tc-be are blocked." >&2
+    echo "ERROR: let $DATA_UID:$DATA_GID read app.ini and write $GITEA_DATA/conf (or delete that line), then recreate git (up -d --force-recreate --no-deps git)." >&2
+    exit 1
+  fi
 fi
 
 # Gitea 관리자 사용자 이름 목록과, LUCY_ADMIN_NAME 계정이 그중에 있는지 (마커 없이 계정만 있는 경우: 데이터 복원·마커 유실)
