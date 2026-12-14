@@ -2,6 +2,12 @@
 # gitea 컨테이너 래퍼 엔트리포인트
 # - /run/secrets/secrets.env 의 GITEA__* 를 export (init-secrets 가 생성, app.ini 의 placeholder 를 런타임 오버라이드)
 # - 최초 실행 시 관리자 계정 생성 (tc-be 가 GIT_USERNAME/GIT_PASSWORD 로 쓰는 계정)
+# - 기동마다 관리자 비밀번호를 tc-be 와 같은 값으로 맞춘다
+
+# 이번 기동에서 관리자 비밀번호를 맞췄다는 표시. 데이터 볼륨 밖(컨테이너 안)에 두고, 컨테이너 재시작으로
+# 이전 기동의 표시가 남지 않도록 무엇보다 먼저 지운다. compose 의 git healthcheck 가 이 파일을 조건으로 삼는다.
+ADMIN_READY=/tmp/teamcloud-git-admin-ready
+rm -f "$ADMIN_READY"
 
 set -a
 . /run/secrets/secrets.env
@@ -15,6 +21,7 @@ export GITEA__server__DOMAIN=git
 export GITEA__server__ROOT_URL="http://git:18080/"
 
 GITEA_HEALTHZ_URL="http://localhost:18080/api/healthz"
+GITEA_API_USER_URL="http://localhost:18080/api/v1/user"
 
 DATA_ROOT=/data
 GITEA_DATA=/data/gitea
@@ -117,32 +124,47 @@ if [ ! -f "$GITEA_DATA/conf/app.ini" ]; then
   echo "app.ini initialized from default"
 fi
 
-# 관리자 계정이 이미 있는지 (마커 없이 계정만 있는 경우: 데이터 복원·마커 유실)
-admin_exists() {
+# Gitea 관리자 사용자 이름 목록과, LUCY_ADMIN_NAME 계정이 그중에 있는지 (마커 없이 계정만 있는 경우: 데이터 복원·마커 유실)
+admin_names() {
   su-exec git gitea admin user list --config "$GITEA_DATA/conf/app.ini" --admin 2>/dev/null \
-    | awk 'NR > 1 { print $2 }' | grep -qx "${LUCY_ADMIN_NAME}"
+    | awk 'NR > 1 { print $2 }' | tr '\n' ' ' | sed 's/ $//'
+}
+admin_exists() {
+  admin_names | tr ' ' '\n' | grep -qxF -- "${LUCY_ADMIN_NAME}"
 }
 
-# 첫 실행 시에만 생성 (백그라운드). 마커는 성공했을 때만 남긴다 → 실패하면 다음 기동 때 재시도.
-# compose 의 git healthcheck 가 이 마커를 조건으로 삼아, 계정이 생기기 전에는 tc-be 가 뜨지 않게 한다.
-if [ ! -f "$ADMIN_MARKER" ]; then
-  (
-    # 고정 sleep 대신 Gitea 가 실제로 응답할 때까지 대기 (첫 부팅은 DB 마이그레이션 때문에 느릴 수 있다)
-    i=0
-    until curl -fsS "$GITEA_HEALTHZ_URL" >/dev/null 2>&1; do
-      i=$((i + 1))
-      if [ "$i" -ge 90 ]; then
-        echo "Gitea did not become healthy within 180s; admin user creation skipped (retried on next start)" >&2
-        exit 1
-      fi
-      sleep 2
-    done
+# 관리자 이름·비밀번호로 Gitea API 인증이 되는지. 자격증명은 curl 설정(stdin)으로 넘겨 명령행에 남기지 않는다
+# (printf 는 셸 내장). 설정 파일 문법의 큰따옴표 안이므로 \ 와 " 만 이스케이프한다.
+curl_quote() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+admin_auth_ok() {
+  printf 'user = "%s:%s"\n' "$(curl_quote "$LUCY_ADMIN_NAME")" "$(curl_quote "$GIT_ADMIN_PASSWORD")" \
+    | curl -K - -fsS --max-time 10 -o /dev/null "$GITEA_API_USER_URL" 2>/dev/null
+}
 
+# tc-be 가 Gitea 관리자로 인증할 때 쓰는 비밀번호. tc/tc-entrypoint.sh 가 tc-be 에 넣는 값과 같다:
+# secrets.env 의 TC_GIT_PASSWORD(새 설치에서 init-secrets 가 생성), 없으면 LUCY_ADMIN_PASSWORD(기존 설치 —
+# tc-be 는 compose 가 넣은 GIT_PASSWORD 이고 기본값이 이 값이다).
+GIT_ADMIN_PASSWORD="${TC_GIT_PASSWORD:-$LUCY_ADMIN_PASSWORD}"
+
+# 백그라운드: 계정이 없으면 만들고(마커 .admin-created 는 성공했을 때만 → 실패하면 다음 기동 때 재시도),
+# 기동마다 비밀번호를 위 값으로 맞춘 뒤 $ADMIN_READY 를 남긴다. 환경변수를 바꿔도 tc-be 와 Gitea 가 어긋나지 않고,
+# healthcheck 가 이 표시를 기다리므로 tc-be 가 맞추기 전의 비밀번호로 먼저 붙지 않는다.
+(
+  # 고정 sleep 대신 Gitea 가 실제로 응답할 때까지 대기. 첫 부팅·이미지 업데이트의 DB 마이그레이션은 오래 걸릴 수
+  # 있으므로 시간 제한 없이 기다린다(포기하면 이 컨테이너가 사는 동안 healthy 가 되지 못한다). 1분마다 로그를 남긴다.
+  i=0
+  until curl -fsS --max-time 5 "$GITEA_HEALTHZ_URL" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ $((i % 30)) -eq 0 ] && echo "Still waiting for Gitea to respond ($((i * 2))s); admin setup runs once it does" >&2
+    sleep 2
+  done
+
+  if [ ! -f "$ADMIN_MARKER" ]; then
     # 중복방지를 위해 email 은 gitea.com 도메인 사용. 실패 원인은 숨기지 않고 컨테이너 로그에 남긴다.
     if su-exec git gitea admin user create \
       --config "$GITEA_DATA/conf/app.ini" \
       --username "${LUCY_ADMIN_NAME}" \
-      --password "${LUCY_ADMIN_PASSWORD}" \
+      --password "${GIT_ADMIN_PASSWORD}" \
       --email "${LUCY_ADMIN_NAME}@gitea.com" \
       --admin \
       --must-change-password=false; then
@@ -152,10 +174,45 @@ if [ ! -f "$ADMIN_MARKER" ]; then
       as_data touch "$ADMIN_MARKER"
       echo "Admin user already exists"
     else
-      echo "Admin user creation failed (see error above); will retry on next start" >&2
+      echo "Admin user creation failed (see error above); retried when git is recreated (up -d --force-recreate --no-deps git)" >&2
+      exit 1
     fi
-  ) &
-fi
+  fi
+
+  if admin_auth_ok; then
+    echo "Admin password already in sync"
+  else
+    # 컨테이너 안에서 DB 에 직접 쓰므로 이전 비밀번호가 필요 없다. 비밀번호가 명령행 인자로 잠깐 보이므로
+    # 위 확인이 실패했을 때만 실행한다.
+    i=0
+    until su-exec git gitea admin user change-password \
+      --config "$GITEA_DATA/conf/app.ini" \
+      --username "${LUCY_ADMIN_NAME}" \
+      --password "${GIT_ADMIN_PASSWORD}" \
+      --must-change-password=false >/dev/null; do
+      i=$((i + 1))
+      if [ "$i" -ge 3 ]; then
+        # 맞추지 못하면 준비 표시를 남기지 않는다 → git 이 healthy 가 되지 않아 tc-be 가 옛 값으로 붙지 않는다.
+        # 현장에서 바로 조치할 수 있게 원인과 조치를 남긴다(비밀번호는 남기지 않는다).
+        echo "ERROR: could not set the password of Gitea admin user '${LUCY_ADMIN_NAME}' (see error above)." >&2
+        echo "ERROR: git stays unhealthy and tc-be does not start. After fixing, recreate git (up -d --force-recreate --no-deps git), then up -d." >&2
+        names="$(admin_names)"
+        if [ -z "$names" ]; then
+          echo "ERROR: could not list Gitea admin users either; check the Gitea database connection." >&2
+        elif ! admin_exists; then
+          echo "ERROR: Gitea has no admin user '${LUCY_ADMIN_NAME}' (admin users: ${names})." >&2
+          echo "ERROR: LUCY_ADMIN_NAME must keep its install-time value: restore it in the env file." >&2
+        else
+          echo "ERROR: the account exists; fix the cause in the Gitea error above (e.g. password shorter than 8 characters)." >&2
+        fi
+        exit 1
+      fi
+      sleep 2
+    done
+    echo "Admin password synced"
+  fi
+  touch "$ADMIN_READY"
+) &
 
 # 원래 entrypoint 실행 (사용자 전환 포함)
 exec /usr/bin/entrypoint
