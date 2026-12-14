@@ -27,6 +27,8 @@ export GITEA__server__ROOT_URL="http://git:18080/"
 : "${GITEA__security__EGRESS_MODE:=strict}"
 : "${GITEA__security__ALLOWED_HOST_LIST:=private}"
 export GITEA__server__PUBLIC_URL_DETECTION GITEA__security__EGRESS_MODE GITEA__security__ALLOWED_HOST_LIST
+# Gitea 계정은 tc-be 가 관리자 API 로만 만든다. 직접 가입은 막는다(기존 설치 포함, 다른 값으로 바꾸지 않는다).
+export GITEA__service__DISABLE_REGISTRATION=true
 
 GITEA_HEALTHZ_URL="http://localhost:18080/api/healthz"
 GITEA_API_USER_URL="http://localhost:18080/api/v1/user"

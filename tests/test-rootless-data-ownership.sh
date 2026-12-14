@@ -383,14 +383,17 @@ w28_awk '[security]\nALLOWED_HOST_LIST = tc-be\n; [webhook]\n' -
 w28_awk '[webhook]\n; ALLOWED_HOST_LIST = tc-be\nALLOWED_HOST_LISTX = 1\n' -
 pass "[webhook] ALLOWED_HOST_LIST is matched like Gitea's ini parser"
 # defaults reach Gitea (the mock entrypoint records GITEA__* it was started with) and can be overridden from compose
-T="$WORK/g2w"; for kv in GITEA__server__PUBLIC_URL_DETECTION=legacy GITEA__security__EGRESS_MODE=strict GITEA__security__ALLOWED_HOST_LIST=private; do
+T="$WORK/g2w"; for kv in GITEA__server__PUBLIC_URL_DETECTION=legacy GITEA__security__EGRESS_MODE=strict GITEA__security__ALLOWED_HOST_LIST=private \
+  GITEA__service__DISABLE_REGISTRATION=true; do
   grep -qx "$kv" "$T/gitea-env" || fail "gitea must start with $kv: $(cat "$T/gitea-env")"
 done
 w28_case "$WORK/g2w-override" '[server]\n'
-gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true GITEA__security__ALLOWED_HOST_LIST=10.20.0.0/16 || { cat "$T/out" >&2; fail "override run"; }
+gw_run "$T" 0 USER_UID=4242 USER_GID=4343 GITEA__server__DISABLE_SSH=true GITEA__security__ALLOWED_HOST_LIST=10.20.0.0/16 \
+  GITEA__service__DISABLE_REGISTRATION=false || { cat "$T/out" >&2; fail "override run"; }
 wait_marker "$T/ready" || { cat "$T/out" >&2; fail "override readiness"; }
 grep -qx 'GITEA__security__ALLOWED_HOST_LIST=10.20.0.0/16' "$T/gitea-env" || fail "compose value must win over the default"
 grep -qx 'GITEA__security__EGRESS_MODE=strict' "$T/gitea-env" || fail "other defaults stay"
+grep -qx 'GITEA__service__DISABLE_REGISTRATION=true' "$T/gitea-env" || fail "Gitea self sign-up stays disabled"
 pass "Gitea 28 settings: [webhook] allow list removed (fail closed), [security] defaults overridable"
 
 T="$WORK/g3"; gw_run "$T" 0 || { cat "$T/out" >&2; fail "gitea wrapper default ids"; }
