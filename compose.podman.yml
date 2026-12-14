@@ -47,7 +47,7 @@ services:
         condition: service_started
 
   git:
-    image: docker.gitea.com/gitea:1.25.3
+    image: localhost/lucy-teamcloud-onprem-gitea:28.4.0
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     # rootless: 호스트 설치 계정을 컨테이너의 USER_UID/USER_GID 로 매핑(keep-id)해 ./git/data 가 호스트 소유로 생성된다.

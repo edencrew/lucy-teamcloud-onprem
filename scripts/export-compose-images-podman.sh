@@ -82,6 +82,7 @@ local_build_context() {
     localhost/lucy-teamcloud-onprem-init-secrets:*) printf '%s\n' init-secrets ;;
     localhost/lucy-teamcloud-onprem-nginx:*) printf '%s\n' build/nginx ;;
     localhost/lucy-teamcloud-onprem-mosquitto:*) printf '%s\n' build/mosquitto ;;
+    localhost/lucy-teamcloud-onprem-gitea:*) printf '%s\n' build/gitea ;;
     *) return 1 ;;
   esac
 }
