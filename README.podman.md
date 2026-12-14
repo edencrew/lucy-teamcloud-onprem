@@ -623,13 +623,13 @@ cp /path/to/license.json license/license.json
 실행 위치: 설치 서버, `INSTALL_ROOT`, 설치 계정. 각 명령이 성공했을 때만 다음으로 갑니다.
 
 ```bash
-podman build -t localhost/lucy-teamcloud-onprem-init-secrets:offline ./init-secrets
+podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-init-secrets:offline ./init-secrets
 podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-nginx:1.30.9-alpine ./build/nginx
 podman build --pull=always --no-cache -t localhost/lucy-teamcloud-onprem-mosquitto:2.0.23 ./build/mosquitto
 sed -n 's/^[[:space:]]*image:[[:space:]]*//p' compose.podman.yml | grep -v '^localhost/' | LC_ALL=C sort -u | xargs -n1 podman pull
 ```
 
-`localhost/` 이미지는 이 패키지가 빌드합니다(nginx·Mosquitto는 공식 이미지에 최신 Alpine 보안 패치 반영).
+`localhost/` 이미지는 이 패키지가 빌드합니다(nginx·Mosquitto·`init-secrets`, 최신 Alpine 보안 패치 반영).
 마지막 줄은 나머지 레지스트리 이미지만 받습니다. `podman compose pull`은 `localhost/` 이미지까지
 레지스트리에서 받으려다 실패하므로 쓰지 않습니다. 이어서 4.6으로 갑니다.
 
@@ -760,7 +760,8 @@ rootless Podman을 SSH 세션에서 운영하면 로그아웃 때 `/run/user/<ui
   `init-secrets/Dockerfile`, `init-secrets/docker-entrypoint.sh`, `postgres/initdb/01-create-user.sh`,
   `git/app.ini`, `git/gitea-entrypoint.sh`, `auth/auth-entrypoint.sh`, `tc/tc-entrypoint.sh`,
   `broker/mosquitto.conf`, `scripts/`의 불러오기·이미지 내보내기 스크립트
-  (`image:` 태그와 함께 바뀐 `build/`의 Dockerfile은 태그 전용 변경으로 봅니다)
+  (`image:` 태그와 함께 바뀐 `build/`의 Dockerfile과, 이미지 패키지만 바꾸는 `init-secrets/Dockerfile`은
+  태그 전용 변경으로 봅니다)
 - `.env`, 인증서, 시크릿 또는 데이터 이관 필요
 
 비교는 릴리스 changelog를 우선 보고, 필요하면 이전 릴리스와 새 릴리스의 깨끗한 소스끼리 합니다.
