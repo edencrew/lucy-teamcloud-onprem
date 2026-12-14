@@ -118,4 +118,15 @@ grep -q 'nginx/docker-entrypoint.sh' "$ROOT/scripts/package-update.sh" && ng "pa
 
 echo "# skip: Docker/Podman/nginx runtime not exercised; stock entrypoint behaviour simulated only"
 
+# 지원용 /gitea/ 직접 경로는 기본으로 꺼져 있고(주석), 켤 때는 관리자 IP 만 허용하는 줄이 함께 있어야 한다.
+if grep -qE '^[[:space:]]*location /gitea/' "$ROOT/nginx/nginx.conf"; then
+    ng "/gitea/ direct route must stay commented out"
+elif grep -vE '^[[:space:]]*#' "$ROOT/nginx/nginx.conf" "$ROOT/nginx/nginx.http.conf" | grep -q 'git:18080'; then
+    ng "gateway must not route to Gitea (git:18080) outside the commented /gitea/ block"
+elif awk '/^[[:space:]]*# location \/gitea\/ \{/{p=1;next} p&&/#     allow <관리자 IP>;/{getline n; if (n ~ /^[[:space:]]*#     deny all;$/) f=1; exit} END{exit !f}' "$ROOT/nginx/nginx.conf"; then
+    ok "/gitea/ direct route: off by default, allow <admin IP> then deny all"
+else
+    ng "/gitea/ direct route needs 'allow <관리자 IP>;' followed by 'deny all;'"
+fi
+
 [ "$fail" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }
