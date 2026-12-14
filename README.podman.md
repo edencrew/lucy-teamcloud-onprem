@@ -15,6 +15,7 @@
 | 명령을 직접 실행해 신규 설치 | [4. 수동 설치](#4-수동-설치) |
 | TUI 설치의 상태·로그 보기 | [3.10 설치 후 상태와 로그](#310-설치-후-상태와-로그) |
 | 수동 설치의 운영·업데이트·백업 | [5. 운영](#5-운영), [6. 이미지 버전 업데이트](#6-이미지-버전-업데이트), [7. 백업과 복구](#7-백업과-복구) |
+| 사용자 비밀번호 재설정 | [5.1 사용자 비밀번호를 잊었을 때](#51-사용자-비밀번호를-잊었을-때) |
 | 문제 해결, 검증 범위 | [8. 문제 해결](#8-문제-해결), [9. 테스트 현황](#9-테스트-현황) |
 | 현재 kit-format2: TC 첫 조직, 선택 Devora 별도 실행 | [devora/README.md](devora/README.md#3-tc-첫-조직-초기화), [4. 단계별 standalone 설치](devora/README.md#4-단계별-standalone-설치) |
 
@@ -739,6 +740,27 @@ podman compose --env-file .env -f compose.podman.yml restart gw auth-be tc-be
 rootless Podman을 SSH 세션에서 운영하면 로그아웃 때 `/run/user/<uid>`가 정리되면서 컨테이너가 멈출 수
 있습니다. `loginctl show-user "$(whoami)" -p Linger`로 확인하고, linger·systemd user service·rootful
 등 운영 방식은 서버 관리자와 정합니다. `su - <user>`로 들어간 셸에서 rootless를 장기 운영하지 않습니다.
+
+### 5.1 사용자 비밀번호를 잊었을 때
+
+관리자를 포함한 모든 사용자의 비밀번호를 서버 셸에서 이메일 주소로 사용자를 지정해 새로 정합니다.
+메일 설정이 없는 설치에서는 로그인 화면의 "Forgot password?"가 관리자에게 요청하라는 안내를 보여
+주므로, 요청을 받은 관리자가 이 명령을 실행합니다.
+
+```bash
+podman compose --env-file .env -f compose.podman.yml exec auth-be node dist/src/scripts/reset-password.js --email <이메일>
+```
+
+- 새 비밀번호를 두 번 입력합니다. 화면에 보이지 않으며 규칙은 가입할 때와 같습니다. 터미널 입력이
+  필요하므로 `exec -T`를 쓰지 않습니다.
+- `--require-change`를 붙이면 그 사용자가 다음 로그인 때 비밀번호를 바꿔야 합니다. 기본은 바꾸지
+  않아도 됩니다.
+- 그 사용자의 기존 로그인은 끊깁니다(이미 열린 화면은 1시간 안에 로그아웃). 개인 액세스 토큰(PAT)은
+  그대로입니다.
+- 재설정 기록(대상 이메일·시각, 비밀번호 제외)은 `logs auth-be`에 남습니다. 컨테이너를 다시 만들면
+  사라지므로 필요하면 따로 보관합니다.
+
+3장의 TUI(`v0.0.22`) 설치에는 이 명령이 없습니다.
 
 ## 6. 이미지 버전 업데이트
 
