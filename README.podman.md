@@ -884,7 +884,7 @@ v0.0.31부터 `gw`·`studio-dl`(nginx 1.26 → 1.30.9)과 `broker`(Mosquitto 2.0
 podman compose --env-file .env -f compose.podman.yml exec gw nginx -v
 ```
 
-### 6.6 v0.0.27~v0.0.32에서 v0.0.33으로 올릴 때 (관리자 계정·Git 연동·Gitea 28)
+### 6.6 v0.0.27~v0.0.32에서 v0.0.33 이상으로 올릴 때 (관리자 계정·Git 연동·Gitea 28)
 
 v0.0.33부터 바뀌는 점:
 
