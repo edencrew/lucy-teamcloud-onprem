@@ -171,7 +171,7 @@ services:
       - internal-network
 
   tc-be:
-    image: public.ecr.aws/edencrew/lucy-teamcloud-be:onprem-prod-0.3.0
+    image: public.ecr.aws/edencrew/lucy-teamcloud-be:onprem-prod-0.3.1
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     depends_on:
@@ -226,7 +226,7 @@ services:
       - internal-network
 
   tc-fe:
-    image: public.ecr.aws/edencrew/lucy-teamcloud-fe:onprem-prod-0.3.0
+    image: public.ecr.aws/edencrew/lucy-teamcloud-fe:onprem-prod-0.3.1
     platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     networks:
