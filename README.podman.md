@@ -898,7 +898,8 @@ v0.0.33부터 바뀌는 점:
 
 Compose 외 운영 파일도 바뀌므로 6.1의 태그 전용 절차 대신 아래를 따릅니다. v0.0.30 이하는 6.5의
 nginx·Mosquitto 변경도 함께 들어오므로 6.5의 설명을 먼저 읽습니다(6.5의 Compose 수정은 아래 3단계가
-대신합니다). v0.0.26 이하는 이 절차로 올리지 않고 문의합니다.
+대신합니다). v0.0.36 이상으로 올리면 6.7의 회원 탈퇴 변경도 함께 들어오므로 6.7의 설명도 읽습니다(6.7의
+파일 교체는 아래 3단계가 대신합니다). v0.0.26 이하는 이 절차로 올리지 않고 문의합니다.
 
 1. [7.2](#72-정지-후-백업)대로 백업합니다.
 2. 지금 설정을 확인합니다.
@@ -912,7 +913,7 @@ nginx·Mosquitto 변경도 함께 들어오므로 6.5의 설명을 먼저 읽습
    - [4.3](#43-호스트-포트와-url)에서 `gw.ports`의 호스트 포트를 바꿨다면 지금 값을 적어 둡니다
      (`grep -n -A2 '    ports:' "$INSTALL_ROOT/compose.podman.yml"`). 그 밖에 설치 루트의
      `compose.podman.yml`을 6.5 외에 직접 고친 적이 있으면 멈추고 문의합니다.
-3. 새 릴리스 소스를 `NEW_SRC`로 지정하고 아래 네 파일을 함께 바꿉니다. 하나만 바꾸면 `git`이 healthy가
+3. 새 릴리스 소스를 `NEW_SRC`로 지정하고 아래 다섯 파일을 함께 바꿉니다. 하나만 바꾸면 `git`이 healthy가
    되지 않거나 `tc-be`가 Gitea 인증에 실패합니다. 이전 파일은 새 백업 디렉터리에 복사해 둡니다.
    바꾼 뒤 적어 둔 호스트 포트를 새 `compose.podman.yml`의 `gw.ports`에 다시 적습니다.
 
@@ -921,11 +922,12 @@ NEW_SRC="/opt/src/lucy-teamcloud-onprem-<새버전>"   # 실제 경로로 바꾸
 cd "$INSTALL_ROOT" &&
 FILE_BACKUP="$HOME/teamcloud-files-backup-$(date +%Y%m%d-%H%M%S)" &&
 mkdir "$FILE_BACKUP" &&
-cp -p compose.podman.yml git/gitea-entrypoint.sh git/app.ini tc/tc-entrypoint.sh "$FILE_BACKUP/" &&
+cp -p compose.podman.yml git/gitea-entrypoint.sh git/app.ini tc/tc-entrypoint.sh auth/auth-entrypoint.sh "$FILE_BACKUP/" &&
 cp "$NEW_SRC/compose.podman.yml" compose.podman.yml &&
 cp "$NEW_SRC/git/gitea-entrypoint.sh" git/gitea-entrypoint.sh &&
 cp "$NEW_SRC/git/app.ini" git/app.ini &&
-cp "$NEW_SRC/tc/tc-entrypoint.sh" tc/tc-entrypoint.sh
+cp "$NEW_SRC/tc/tc-entrypoint.sh" tc/tc-entrypoint.sh &&
+cp "$NEW_SRC/auth/auth-entrypoint.sh" auth/auth-entrypoint.sh
 ```
 
 4. 온라인 서버는 6.2, 폐쇄망 서버는 새 릴리스로 만든 번들로 6.3을 실행합니다. `init-secrets`는 다시
@@ -938,6 +940,51 @@ cp "$NEW_SRC/tc/tc-entrypoint.sh" tc/tc-entrypoint.sh
 ```bash
 podman compose --env-file .env -f compose.podman.yml up -d --force-recreate --no-deps git
 podman compose --env-file .env -f compose.podman.yml up -d --no-build
+```
+
+### 6.7 v0.0.33~v0.0.35에서 v0.0.36 이상으로 올릴 때 (회원 탈퇴·복구 연동)
+
+v0.0.36부터 바뀌는 점:
+
+- 회원 탈퇴는 계정 화면에서 합니다. TeamCloud 화면의 계정 삭제와 조직 나가기는 계정 화면의 탈퇴로
+  이어지고, 탈퇴한 계정의 TeamCloud 정보는 자동으로 정리됩니다. 탈퇴한 계정이 다시 로그인해 복구하면
+  TeamCloud도 함께 돌아옵니다.
+- 조직 소유자는 탈퇴할 수 없습니다. 탈퇴 화면이 먼저 해결할 항목을 안내합니다.
+- 이 연동을 위해 `auth-be`와 `tc-be`가 같은 비밀값을 씁니다. 두 서비스의 시작 스크립트
+  (`auth/auth-entrypoint.sh`, `tc/tc-entrypoint.sh`)가 기존 `secrets/secrets.env`의 값에서 만들어 쓰므로
+  `secrets.env`와 `init-secrets`는 건드리지 않습니다.
+- `auth-be`·`auth-fe`·`tc-be`·`tc-fe` 네 이미지를 함께 올립니다. 하나라도 이전 버전으로 남으면 탈퇴나 탈퇴
+  뒤 정리가 되지 않습니다.
+- 계정 화면에서만 탈퇴되고 TeamCloud에 정보가 남아 있던 계정이 있으면, 새 버전이 기동한 뒤 그 정보가
+  한꺼번에 정리됩니다.
+
+Compose는 `image:` 태그만 바뀌지만 시작 스크립트 두 개가 바뀌므로 6.1의 태그 전용 절차 대신 아래를
+따릅니다. v0.0.32 이하는 6.6을 따릅니다(6.6의 3단계가 이 두 파일도 바꿉니다).
+
+1. [7.2](#72-정지-후-백업)대로 백업합니다. 새 버전으로 기동한 뒤 이전 버전으로 되돌리려면 이 백업으로
+   복원합니다.
+2. 6.1처럼 설치 루트 `compose.podman.yml`에서 바뀐 `image:` 태그만 고칩니다.
+3. 새 릴리스 소스를 `NEW_SRC`로 지정하고 시작 스크립트 두 개를 바꿉니다. 이전 파일은 새 백업 디렉터리에
+   복사해 둡니다.
+
+```bash
+NEW_SRC="/opt/src/lucy-teamcloud-onprem-<새버전>"   # 실제 경로로 바꾸세요
+cd "$INSTALL_ROOT" &&
+FILE_BACKUP="$HOME/teamcloud-files-backup-$(date +%Y%m%d-%H%M%S)" &&
+mkdir "$FILE_BACKUP" &&
+cp -p auth/auth-entrypoint.sh tc/tc-entrypoint.sh "$FILE_BACKUP/" &&
+cp "$NEW_SRC/auth/auth-entrypoint.sh" auth/auth-entrypoint.sh &&
+cp "$NEW_SRC/tc/tc-entrypoint.sh" tc/tc-entrypoint.sh
+```
+
+4. 온라인 서버는 6.2, 폐쇄망 서버는 새 릴리스로 만든 번들로 6.3을 실행합니다. `init-secrets`는 다시
+   실행하지 않습니다.
+5. 6.4로 확인한 뒤 연동이 켜졌는지 봅니다. `HTTP/1.1 401 Unauthorized`가 나오면 켜진 것입니다.
+   `HTTP/1.1 404 Not Found`면 연동이 꺼져 있으니 3단계의 `tc/tc-entrypoint.sh`를 바꿨는지 확인하고
+   `tc-be`를 다시 만듭니다.
+
+```bash
+podman compose --env-file .env -f compose.podman.yml exec tc-be wget -q -O /dev/null --post-data '' http://localhost/api/internal/account-states/notify
 ```
 
 ## 7. 백업과 복구
